@@ -58,6 +58,40 @@ Depois de instalado, as próximas versões aparecem em Utilitários >
 Atualização por Rede. Durante o download a tela fica parada por cerca de um
 minuto; isso é esperado.
 
+## Configurando o IPTV no aparelho
+
+1. No menu principal, entre em **Ajuste de Sistema**.
+
+   ![Menu principal com Ajuste de Sistema selecionado](docs/iptv1.jpg)
+
+2. Abra **Configuração de Ethernet**.
+
+   ![Ajuste de Sistema](docs/iptv2.jpg)
+
+3. Confira a rede em **Tipo de link** (cabo ou Wi-Fi) e depois abra **IPTV**.
+
+   ![Configuração de Ethernet](docs/iptv3.jpg)
+
+4. Preencha **Servidor IPTV**, **Usuario** e **Senha** com os dados da sua
+   assinatura. **Formato** pode ficar vazio (`m3u8`); use `ts` se o seu
+   provedor pedir.
+
+   ![Página IPTV](docs/iptv4.jpg)
+
+5. Cada campo abre o teclado na tela. Mova com as setas e escolha com OK. A
+   tecla **vermelha** alterna entre minúsculas, maiúsculas e símbolos (o `:`
+   da porta está nos símbolos), a **amarela** apaga e a **azul** confirma.
+   O servidor pode ser digitado como `endereco:porta`, sem `http://`.
+
+   ![Teclado na tela](docs/iptv5.jpg)
+
+6. Com os três campos preenchidos, volte ao menu principal e entre em
+   **TV Ao Vivo**.
+
+   ![Campos preenchidos](docs/iptv6.jpg)
+
+Se preferir não digitar, use o arquivo `iptv.txt` descrito abaixo.
+
 ## Limitações conhecidas
 
 - **Use cabo de rede para filmes e séries.** O driver do adaptador Wi-Fi
