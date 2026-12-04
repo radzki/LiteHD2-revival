@@ -67,6 +67,25 @@ UPDATE_PATH = b"/api/fw?a="
 # 0xF82000; settings sector and journal). 0xF80000 (magic) and 0xF83000 (file CRC) are kept.
 BLANK_RANGES = [(0xE44000, 0xED2000), (0xF81000, 0xF83000), (0xF84000, 0x1000000)]
 
+# FORMAT.md section 68: the Kartina TV app (Network-app objects 0x18-0x1F). With its eight object-table slots
+# zeroed nothing can create its screens, and its code becomes free room. The room is filled with `break`
+# instructions so that any forgotten path into it stops with an exception instead of running stale code.
+KARTINA_SLOTS = [(0x83C83584 + 4 * i, d, 0, "Kartina TV screens removed from the object table" if i == 0 else "")
+                 for i, d in enumerate((0x840D3614, 0x840D3800, 0x840D3CD4, 0x840D3350,
+                                        0x840D4050, 0x840D4758, 0x840D4A2C, 0x840D4BD0))]
+KARTINA_BASE, KARTINA_END = 0x881CA498, 0x881E05B4
+BREAK = 0x0000000D
+
+
+def patch_free_kartina(m9: bytearray):
+    done = patch_words(m9, M9_BASE, KARTINA_SLOTS)
+    lo, hi = KARTINA_BASE - M9_BASE, KARTINA_END - M9_BASE
+    if struct.unpack_from("<2I", m9, lo - 8) != (0x03E00008, 0x27BD0028) or struct.unpack_from("<I", m9, hi)[0] != 0x27BDFFE8:
+        sys.exit("unknown firmware: the Kartina block is not where expected")
+    m9[lo:hi] = struct.pack("<I", BREAK) * ((hi - lo) // 4)
+    return done + ["0x%08x  %d bytes of Kartina TV code replaced by break instructions (free room)" % (KARTINA_BASE, hi - lo)]
+
+
 VERSION_ADDR = 0x83C6C894
 VERSION_OLD = b"LITE_HD2_1.80\0"
 
@@ -224,22 +243,57 @@ def patch_translator(m9: bytearray, path: str):
         + patch_words(m9, M9_BASE, TRANSLATOR_CALLS + translator_entries(path))
 
 
-DEVLOADER_BASE = 0x88255800                  # inside the translator region; see inbox/devload.c
+DEVLOADER_BASE, DEVLOADER_END = 0x881DC000, 0x881E05B4   # tail of the freed Kartina block; see inbox/devload.c
 DEVLOADER_SLOT = (0x87FDD604, 0x88284E64, DEVLOADER_BASE, "Ajuste de Sistema OnCreate -> developer loader")
 
 
 def patch_devloader(m9: bytearray, path: str):
     with open(path, "rb") as f:
         blob = f.read()
-    room = 0x88255C00 - DEVLOADER_BASE           # the settings text block follows
+    room = DEVLOADER_END - DEVLOADER_BASE
     if len(blob) > room or len(blob) % 4 or struct.unpack_from("<I", blob, 0)[0] >> 16 != 0x27BD:
         sys.exit("developer loader: wrong file or too big (%d bytes, room %d)" % (len(blob), room))
     off = DEVLOADER_BASE - M9_BASE
-    if any(m9[off:off + len(blob)]):
-        sys.exit("developer loader would overwrite the translator; rebuild the translator smaller")
+    if m9[off:off + len(blob)] != struct.pack("<I", BREAK) * (len(blob) // 4):
+        sys.exit("developer loader: its place is not free (needs --free-kartina, and a smaller HTTPS client)")
     m9[off:off + len(blob)] = blob
     return ["0x%08x  developer loader, %d bytes  ** NOT FOR RELEASE **" % (DEVLOADER_BASE, len(blob))] \
         + patch_words(m9, M9_BASE, [DEVLOADER_SLOT])
+
+
+# The update page's two fetches go through the HTTPS client (FORMAT.md sections 73-74); both fall back to
+# the firmware's own plain-HTTP code when the address is not https.
+TLS_CALLS = [(0x88287810, 0x0E08D04D, 8, "update check -> HTTPS client"),
+             (0x88286D3C, 0x0E085C05, 16, "update download -> HTTPS client")]
+TLS_SOURCE_OFF, TLS_SOURCE_ROOM = 32, 200
+
+
+def patch_tls(m9: bytearray, path: str, update_url: str = None):
+    """inbox/build/tls.bin (HTTPS client) at the start of the freed Kartina block"""
+    with open(path, "rb") as f:
+        blob = f.read()
+    w = struct.unpack_from("<2I", blob, 0)
+    if len(blob) % 4 or w[0] >> 26 != 2 or w[1] != 0:
+        sys.exit("HTTPS client: the file does not start with its jump table")
+    if len(blob) > DEVLOADER_BASE - KARTINA_BASE:
+        sys.exit("HTTPS client is %d bytes; the room is %d" % (len(blob), DEVLOADER_BASE - KARTINA_BASE))
+    off = KARTINA_BASE - M9_BASE
+    if m9[off:off + 4] != struct.pack("<I", BREAK):
+        sys.exit("HTTPS client: its place is not free (needs --free-kartina)")
+    m9[off:off + len(blob)] = blob
+    done = ["0x%08x  HTTPS client, %d bytes" % (KARTINA_BASE, len(blob))]
+    for k in (8, 16):
+        if struct.unpack_from("<I", blob, k)[0] >> 26 != 2:
+            sys.exit("HTTPS client: jump table entry +%d is missing (old tls.bin?)" % k)
+    done += patch_words(m9, M9_BASE, [(a, old, 0x0C000000 | (((KARTINA_BASE + k) & 0x0FFFFFFF) >> 2), what)
+                                      for a, old, k, what in TLS_CALLS])
+    if update_url and update_url.startswith("https://"):
+        u = update_url.encode("ascii")
+        if len(u) >= TLS_SOURCE_ROOM or any(blob[TLS_SOURCE_OFF:TLS_SOURCE_OFF + TLS_SOURCE_ROOM]):
+            sys.exit("HTTPS update address: too long (max %d) or no room in this tls.bin" % (TLS_SOURCE_ROOM - 1))
+        m9[off + TLS_SOURCE_OFF:off + TLS_SOURCE_OFF + len(u)] = u
+        done.append("0x%08x  update description fetched from %s" % (KARTINA_BASE + TLS_SOURCE_OFF, update_url))
+    return done
 
 
 # FORMAT.md section 54: the proxy sub-menu's rows and labels become the IPTV settings.
@@ -338,9 +392,11 @@ def patch_m9(m9: bytearray, host: str, update_url: str = None):
         m9[off:off + len(old)] = new + b"\0" * (len(old) - len(new))
         done.append("0x%08x  %s  ->  %s" % (addr, old[:-1].decode(), new[:-1].decode()))
     off = UPDATE_ADDR - M9_BASE
+    if update_url and update_url.startswith("https://"):
+        update_url = None                       # kept in the HTTPS client instead (patch_tls); this slot keeps HOST
     if update_url:
         if not update_url.startswith("http://"):
-            sys.exit("--update-url must start with http:// (the box cannot do HTTPS)")
+            sys.exit("--update-url must start with http:// or https://")
         new = update_url.encode("ascii")
     else:
         new = b"http://" + host.encode("ascii") + UPDATE_PATH
@@ -364,8 +420,8 @@ def main():
     ap.add_argument("image_in")
     ap.add_argument("image_out")
     ap.add_argument("--host", required=True, help="server the tiles will call, plain HTTP")
-    ap.add_argument("--update-url", metavar="URL", help="address the network update page asks, e.g. http://fw.example.com/fw.json?a= "
-                    "(default: http://HOST/api/fw?a=); the box appends a token, which a static host ignores")
+    ap.add_argument("--update-url", metavar="URL", help="where the network update page looks: an http:// prefix (the box appends a token; default "
+                    "http://HOST/api/fw?a=), or with --tls the https:// address of the update description (fw.json)")
     ap.add_argument("--quiet", action="store_true", help="silence background threads (m6)")
     ap.add_argument("--menu", action="store_true", help="IPTV-first menu and start-up (m9)")
     ap.add_argument("--autolive", action="store_true", help="boot into live TV, auto-play, CH+/CH- zap (m9)")
@@ -377,6 +433,9 @@ def main():
     ap.add_argument("--blank-user-data", action="store_true",
                     help="for images given to other people: erase the source box's channel database, settings, "
                          "network profile and other box-specific data")
+    ap.add_argument("--tls", metavar="FILE", help="HTTPS client binary (inbox/build/tls.bin); needs --free-kartina")
+    ap.add_argument("--free-kartina", action="store_true",
+                    help="remove the dead Kartina TV app and turn its 90 KiB of code into free room (m9)")
     ap.add_argument("--keep-settings", action="store_true", help="later menu updates keep DB and settings")
     a = ap.parse_args()
     if a.version and not re.fullmatch(r"[0-9]\.[0-9][0-9]", a.version):
@@ -398,9 +457,11 @@ def main():
                      + (patch_words(m9, M9_BASE, AUTOLIVE) if a.autolive else [])
                      + (patch_words(m9, M9_BASE, TRIM) if a.trim_settings else [])
                      + (patch_translator(m9, a.translator) if a.translator else [])
-                     + (patch_devloader(m9, a.devloader) if a.devloader else [])
                      + (patch_iptv_settings(m9) if a.iptv_settings else [])
-                     + (patch_centre_text(m9) if a.menu else [])):
+                     + (patch_centre_text(m9) if a.menu else [])
+                     + (patch_free_kartina(m9) if a.free_kartina else [])
+                     + (patch_tls(m9, a.tls, a.update_url) if a.tls else [])
+                     + (patch_devloader(m9, a.devloader) if a.devloader else [])):
             print(line)
         if a.version:
             off = VERSION_ADDR - M9_BASE

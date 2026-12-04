@@ -7,14 +7,15 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 *English summary at the end.*
 
-> **Estado: em desenvolvimento.** Ainda não há imagem pronta para instalar.
-> Esta página será atualizada quando a primeira versão for publicada.
+> **Estado: experimental.** A versão 3.00 está em
+> [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
+> testada em um único aparelho, que já tinha versões anteriores deste
+> projeto. **A instalação a partir do firmware original ainda não foi
+> ensaiada do começo ao fim.** Leia a seção "Instalação" antes de gravar.
 
 ![Menu principal](docs/menu.jpg)
 
-| TV ao vivo | Filmes |
-|---|---|
-| ![TV ao vivo](docs/tv.jpg) | ![Filmes](docs/filmes.jpg) |
+![TV ao vivo](docs/tv.jpg)
 
 ## O que funciona
 
@@ -24,6 +25,7 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 - Tela de configuração do provedor no próprio aparelho (servidor, usuário,
   senha), ou importação por um arquivo `iptv.txt` em um pendrive
 - Não precisa de servidor intermediário nem do chip SIM original
+- Atualização pelo menu do aparelho, direto desta página do GitHub (HTTPS)
 
 ## O que você precisa
 
@@ -32,12 +34,40 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
   fornece canais, listas nem contas.**
 - Um pendrive FAT32 para a primeira instalação
 
+## Instalação
+
+1. Baixe `rom.bin` em [Releases](https://github.com/radzki/LiteHD2-revival/releases)
+   e confira o SHA-256 com o arquivo `SHA256SUMS`.
+2. Em um pendrive FAT32, crie a pasta `recovery` e copie o arquivo para
+   `recovery/rom.bin`.
+3. Com o aparelho desligado da tomada, conecte o pendrive e ligue. O
+   carregador do aparelho mostra o progresso na tela e termina com
+   "Upgrade Success, Please Reset System".
+4. **Retire o pendrive antes de religar**, senão o aparelho grava de novo a
+   cada vez que liga.
+5. Configure a rede e, em Ajuste de Sistema > Configuração de Ethernet >
+   IPTV, digite servidor, usuário e senha (ou use o `iptv.txt`).
+
+O carregador de inicialização do aparelho não é alterado por este projeto;
+ele só aceita arquivos feitos para este modelo e recusa os demais antes de
+apagar qualquer coisa. Se uma versão não funcionar, o mesmo procedimento com
+outro `rom.bin` regrava o aparelho. A instalação apaga as configurações e a
+lista de canais de satélite do aparelho.
+
+Depois de instalado, as próximas versões aparecem em Utilitários >
+Atualização por Rede. Durante o download a tela fica parada por cerca de um
+minuto; isso é esperado.
+
 ## Limitações conhecidas
 
 - **Use cabo de rede para filmes e séries.** O driver do adaptador Wi-Fi
   (Realtek 8188EU) do firmware original pode travar ou reiniciar o aparelho
   em reproduções longas. TV ao vivo por Wi-Fi tem funcionado bem.
 - O aparelho só fala HTTP simples (sem HTTPS) com o provedor.
+- A atualização por HTTPS não valida o certificado do servidor: protege
+  contra curiosos na rede, não contra um ataque ativo.
+- Às vezes o aparelho não inicia ao ser ligado na tomada (para no carregador
+  original); desligar e ligar de novo rapidamente resolve.
 - Cada categoria mostra os 500 filmes ou as 300 séries mais recentes.
 - Títulos aparecem sem acentos.
 - A recepção por satélite foi removida dos menus.
@@ -62,10 +92,16 @@ os pedidos da interface original para a API do provedor.
 # tradutor (precisa de clang com alvo mipsel, pyelftools, capstone)
 cd inbox && INBOX_DEFS=-DXT_RELEASE INBOX_OUT=xt_release ./build.sh xt 8824e918
 
+# cliente HTTPS (BearSSL em ../third_party/bearssl e um GCC mipsel, por
+# exemplo o da Bootlin, em ../third_party/toolchain; veja build_tls.sh)
+./build_tls.sh && cd ..
+
 # imagem
-python3 tools/patch_fw.py dump.bin saida.bin --host <servidor de atualização> \
-    --quiet --menu --keep-settings --autolive --trim-settings \
-    --translator inbox/build/xt_release.bin --iptv-settings --version N.NN
+python3 tools/patch_fw.py dump.bin saida.bin --host 127.0.0.1 \
+    --update-url https://github.com/radzki/LiteHD2-revival/releases/latest/download/fw.json \
+    --quiet --menu --keep-settings --blank-user-data --autolive --trim-settings \
+    --translator inbox/build/xt_release.bin --iptv-settings \
+    --free-kartina --tls inbox/build/tls.bin --version N.NN
 python3 tools/lth.py usb saida.bin rom.bin
 ```
 
@@ -85,5 +121,7 @@ Alternative firmware for the Tocomsat Duplo Lite HD2 satellite receiver
 the box works as an IPTV client for your own Xtream Codes subscription: live
 TV, films and series, provider settings typed on the box or imported from a
 thumb drive, no intermediate server and no SIM card. No channels or accounts
-are provided. Work in progress; no installable image has been published yet.
-Use at your own risk.
+are provided. Updates are fetched from this repository's releases over HTTPS by a small
+BearSSL client added to the firmware. Experimental: version 3.00 has been
+tested on one box only, and a fresh install from stock firmware has not been
+rehearsed end to end yet. Use at your own risk.
