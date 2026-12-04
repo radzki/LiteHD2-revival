@@ -22,7 +22,10 @@ int diag_printf(const char *f, ...) { va_list a; va_start(a, f); vprintf(f, a); 
 unsigned count(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (unsigned)t.tv_nsec; }
 int https_get(const char *url, unsigned char *buf, int size, int *status);
 int main(int argc, char **argv) {
-    static unsigned char buf[1 << 20]; int size = argc > 2 ? atoi(argv[2]) : (int)sizeof buf, st = 0, n = https_get(argv[1], buf, size, &st);
-    printf("status %d, length %d, body starts: %.60s\n", st, n, n > 0 ? (char *)buf : "");
+    int size = argc > 2 ? atoi(argv[2]) : (1 << 20), st = 0, n;
+    unsigned char *buf = malloc(size + 1);
+    n = https_get(argv[1], buf, size, &st);
+    printf("status %d, length %d, body starts: %.60s\n", st, n, n > 0 && n < 4096 ? (char *)buf : "");
+    if (argc > 3 && n > 0) { FILE *f = fopen(argv[3], "wb"); fwrite(buf, 1, n, f); fclose(f); }
     return 0;
 }

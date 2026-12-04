@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "tls_profile.h"
 
+#ifndef TLS_HOSTTEST        /* the entry table and the update-page hooks only make sense inside the firmware */
 __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         ".globl tls_entry\ntls_entry: j https_get\n nop\n"
         " j upd_check\n nop\n"
@@ -33,6 +34,7 @@ __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         "2: j 0x88286c00\n nop\n"                       /* 1: image complete */
         ".set reorder\n.text\n");
 extern const char upd_source[200];
+#endif
 
 /* firmware routines (addresses in tls.ld) */
 extern void *fw_malloc(unsigned);
@@ -144,6 +146,7 @@ int https_get(const char *url, unsigned char *buf, int size, int *status) {
     return n;
 }
 
+#ifndef TLS_HOSTTEST
 /* ---- network update page (tools/FORMAT.md sections 33, 73, 74) ---- */
 extern char *fw_http_get(const char *url, int *len);
 extern void fw_popup_close(int id, int how);
@@ -178,3 +181,4 @@ int upd_download(const char *url) {
     UPD_STATE = 2; fw_popup_close(0x5a, 0xaa); UPD_WAITING = 0;      /* back to the list instead of retrying for ever */
     return 2;
 }
+#endif
