@@ -342,10 +342,25 @@ CENTRE_TEXT_ADDR, CENTRE_TEXT_PTR, CENTRE_TEXT_OLD = 0x882562D0, 0x8699B9C4, 0x8
 def patch_centre_text(m9: bytearray):
     t = CENTRE_TEXT.encode("utf-16le") + b"\0\0"
     off = CENTRE_TEXT_ADDR - M9_BASE
-    if len(t) > TRANSLATOR_END - CENTRE_TEXT_ADDR:
+    if len(t) > FORMAT_LABEL_ADDR - CENTRE_TEXT_ADDR:
         sys.exit("centre text is too long")
-    m9[off:off + (TRANSLATOR_END - CENTRE_TEXT_ADDR)] = t + bytes(TRANSLATOR_END - CENTRE_TEXT_ADDR - len(t))
+    m9[off:off + len(t)] = t
     return patch_words(m9, M9_BASE, [(CENTRE_TEXT_PTR, CENTRE_TEXT_OLD, CENTRE_TEXT_ADDR, "centre text %r" % CENTRE_TEXT)])
+
+
+# The "Formato" row of the IPTV page says what may be typed there. Its string (id 0x498, once "Http Proxy",
+# 13 characters of room) is re-pointed to a longer text kept right after the centre text.
+FORMAT_LABEL = "Formato (m3u8 ou ts)"
+FORMAT_LABEL_ADDR, FORMAT_LABEL_PTR, FORMAT_LABEL_OLD = 0x882562F2, 0x8699B5D4, 0x83C3AA48
+
+
+def patch_format_label(m9: bytearray):
+    t = FORMAT_LABEL.encode("utf-16le") + b"\0\0"
+    off = FORMAT_LABEL_ADDR - M9_BASE
+    if len(t) > TRANSLATOR_END - FORMAT_LABEL_ADDR:
+        sys.exit("format label is too long")
+    m9[off:off + len(t)] = t
+    return patch_words(m9, M9_BASE, [(FORMAT_LABEL_PTR, FORMAT_LABEL_OLD, FORMAT_LABEL_ADDR, "IPTV page: %r" % FORMAT_LABEL)])
 
 
 def patch_iptv_settings(m9: bytearray):
@@ -459,6 +474,7 @@ def main():
                      + (patch_translator(m9, a.translator) if a.translator else [])
                      + (patch_iptv_settings(m9) if a.iptv_settings else [])
                      + (patch_centre_text(m9) if a.menu else [])
+                     + (patch_format_label(m9) if a.iptv_settings else [])
                      + (patch_free_kartina(m9) if a.free_kartina else [])
                      + (patch_tls(m9, a.tls, a.update_url) if a.tls else [])
                      + (patch_devloader(m9, a.devloader) if a.devloader else [])):
