@@ -1,0 +1,24 @@
+# Firmware entry points (LITE_HD2_1.80). name address ; see tools/FORMAT.md sections 45-47.
+diag_printf   0x803861ac
+net_is_up     0x83472a78
+http_get      0x88234134
+fw_malloc     0x80387240
+fw_free       0x803871f8
+fw_memcpy     0x803388d0
+fw_strlen     0x803906c4
+fw_strstr     0x80390af8
+fw_strncmp    0x8039082c
+fw_sprintf    0x80387f0c
+fw_fopen      0x8038d8f0
+fw_fclose     0x8038d9f4
+fw_fread      0x80389c08
+orig_ajuste_oncreate 0x88284e64
+sys_set       0x88272a08
+sys_save      0x88276c2c
+cjson_parse   0x88244f40
+cjson_delete  0x88242740
+cjson_get     0x88242e0c
+cjson_item    0x88242de4
+open_season_popup 0x88234dac
+pipoca_popup  0x8823224c
+pipoca_popup_hide 0x88232010

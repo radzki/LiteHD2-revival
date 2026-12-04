@@ -1,0 +1,9 @@
+# private settings and anything built from them
+inbox/config.h
+inbox/devconfig.h
+inbox/build/
+iptv.txt
+# firmware dumps and images
+*.bin
+*.LTH
+__pycache__/
