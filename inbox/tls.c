@@ -4,7 +4,8 @@
  * The file starts with a jump table so that callers (inbox/xt.c) use fixed addresses:
  *     +0   int https_get(const char *url, unsigned char *buf, int size, int *status)
  *     +8   update check: replaces `jal http_get` at 0x88287810 of the network update page
- *     +16  update download: replaces the `jal` to the page's download opener at 0x88286d3c
+ *     +16  update download, opener: replaces the `jal` at 0x88286d3c
+ *     +24  update download, reader: replaces the `jal` at 0x88286bbc
  *     +32  200 bytes: address of the update description (fw.json), written by tools/patch_fw.py;
  *          empty = the page keeps using its plain-HTTP address
  * The server certificate is NOT validated (see tls_profile.h). */
@@ -17,21 +18,8 @@ __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         ".globl tls_entry\ntls_entry: j https_get\n nop\n"
         " j upd_check\n nop\n"
         " j upd_open\n nop\n"
-        " nop\n nop\n"
+        " j upd_read\n nop\n"
         ".globl upd_source\nupd_source: .space 200\n"
-        /* The page timer calls the opener with a0 = image address, a1 = &size, a2 = retries and ignores the
-           result. For an https address the whole image is fetched here; on success we continue at the
-           timer's own "slice done" code (0x88286c00), which draws 100 %, opens the confirm dialog and
-           returns through the timer's epilogue; it reloads everything it needs from memory. */
-        ".globl upd_open\nupd_open:\n"
-        " addiu $sp, $sp, -32\n sw $ra, 28($sp)\n sw $a0, 16($sp)\n sw $a1, 20($sp)\n sw $a2, 24($sp)\n"
-        " jal upd_download\n nop\n"
-        " lw $ra, 28($sp)\n lw $a0, 16($sp)\n lw $a1, 20($sp)\n lw $a2, 24($sp)\n"
-        " beqz $v0, 1f\n addiu $sp, $sp, 32\n"
-        " addiu $v0, $v0, -1\n beqz $v0, 2f\n nop\n"
-        " jr $ra\n nop\n"                               /* 2: failed, page already put back to its list */
-        "1: j 0x88217014\n nop\n"                       /* 0: not https, the firmware's own opener */
-        "2: j 0x88286c00\n nop\n"                       /* 1: image complete */
         ".set reorder\n.text\n");
 extern const char upd_source[200];
 #endif
@@ -53,7 +41,8 @@ int memcmp(const void *x, const void *y, size_t n) { const unsigned char *a = x,
     for (; n--; a++, b++) if (*a != *b) return *a - *b; return 0; }
 size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 
-static int io_trace;                                   /* developer diagnostics: last raw socket results */
+#define STATE __attribute__((section(".data")))   /* the room after the binary is not zeroed: no .bss */
+static int io_trace STATE = 0;                                   /* developer diagnostics: last raw socket results */
 static int sock_rd(void *c, unsigned char *b, size_t n) { int r = fw_read(*(int *)c, b, (int)n);
     if (r <= 0) diag_printf("[tls] read(%d) = %d after %d calls\n", (int)n, r, io_trace); io_trace++; return r <= 0 ? -1 : r; }
 static int sock_wr(void *c, const unsigned char *b, size_t n) { int r = fw_write(*(int *)c, b, (int)n);
@@ -80,70 +69,104 @@ static int dial(const char *host) {
 
 static char *put(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
 
-/* one request; returns body length (>= 0), -1 on failure, -2 when *next holds a redirect target */
-#define HDR_MAX 12288       /* room for one reply header */
+#define HDR_MAX 12288       /* room for one reply header: GitHub's redirect replies carry several KiB */
 #define URL_MAX 1536        /* GitHub's signed download addresses are several hundred characters long */
-static int once(struct tls *t, const char *host, const char *path, unsigned char *buf, int size, int *status, char *next) {
-    unsigned seed[8]; char *req = next + URL_MAX, *o; unsigned char *hdr = (unsigned char *)req + URL_MAX + 256;
-    int fd, n, got = 0, body = -1, i;
-    fd = dial(host);
-    if (fd < 0) { diag_printf("[tls] cannot reach %s\n", host); return -1; }
-    seed[0] = count(); seed[1] = (unsigned)(size_t)buf; seed[2] = (unsigned)fd; seed[3] = (unsigned)(size_t)&fd;
-    for (i = 4; i < 8; i++) { volatile unsigned k = 0; while (k < 997u * (unsigned)i) k++; seed[i] = count() ^ t->iobuf[i * 61]; }
+
+/* one open download: TLS state, socket, and what is left of the first read after the header */
+struct conn {
+    struct tls t;
+    int fd, status, length;                 /* length = Content-Length, -1 if the server did not say */
+    int have, pos;                          /* body bytes already sitting in hdr[pos..have) */
+    char url[URL_MAX], req[URL_MAX + 256];
+    unsigned char hdr[HDR_MAX];
+};
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* value of a header line ("\nname: value\r") inside hdr[0..end), or 0 */
+static const char *header(const unsigned char *hdr, int end, const char *name) {
+    int i, k, n = (int)strlen(name);
+    for (i = 0; i + n + 3 < end; i++) {
+        if (hdr[i] != '\n') continue;
+        for (k = 0; k < n && lower(hdr[i + 1 + k]) == name[k]; k++) ;
+        if (k == n && hdr[i + 1 + n] == ':' && hdr[i + 2 + n] == ' ') return (const char *)hdr + i + 3 + n;
+    }
+    return 0;
+}
+
+/* connect, ask, read the header; 0 = header in c->hdr, 1 = redirect (c->url replaced), -1 = failed */
+static int request(struct conn *c, const unsigned char *salt) {
+    unsigned seed[8]; char host[128], *o; const char *p = c->url, *v; int got = 0, body = -1, n, i, k;
+    if (memcmp(p, "https://", 8)) return -1;
+    p += 8;
+    for (k = 0; *p && *p != '/' && k < 127; k++) host[k] = *p++;
+    host[k] = 0;
+    c->fd = dial(host);
+    if (c->fd < 0) { diag_printf("[tls] cannot reach %s\n", host); return -1; }
+    seed[0] = count(); seed[1] = (unsigned)(size_t)salt; seed[2] = (unsigned)c->fd; seed[3] = (unsigned)(size_t)&seed;
+    for (i = 4; i < 8; i++) { volatile unsigned w = 0; while (w < 997u * (unsigned)i) w++; seed[i] = count() ^ c->hdr[i * 61]; }
     io_trace = 0;
-    tls_setup(t, host, seed, sizeof seed, sock_rd, sock_wr, &fd);
-    o = put(req, "GET "); o = put(o, path); o = put(o, " HTTP/1.0\r\nHost: "); o = put(o, host);
+    tls_setup(&c->t, host, seed, sizeof seed, sock_rd, sock_wr, &c->fd);
+    o = put(c->req, "GET "); o = put(o, *p ? p : "/"); o = put(o, " HTTP/1.0\r\nHost: "); o = put(o, host);
     o = put(o, "\r\nUser-Agent: LiteHD2-revival\r\nAccept: */*\r\nConnection: close\r\n\r\n");
-    br_sslio_write_all(&t->io, req, (size_t)(o - req)); br_sslio_flush(&t->io);
-    /* the header goes to our own memory: GitHub's redirect replies carry several KiB of header lines */
-    while (body < 0 && got < HDR_MAX && (n = br_sslio_read(&t->io, hdr + got, (size_t)(HDR_MAX - got))) > 0) {
+    br_sslio_write_all(&c->t.io, c->req, (size_t)(o - c->req)); br_sslio_flush(&c->t.io);
+    while (body < 0 && got < HDR_MAX && (n = br_sslio_read(&c->t.io, c->hdr + got, (size_t)(HDR_MAX - got))) > 0) {
         got += n;
         for (i = 0; i + 3 < got; i++)
-            if (hdr[i] == '\r' && hdr[i + 1] == '\n' && hdr[i + 2] == '\r' && hdr[i + 3] == '\n') { body = i + 4; break; }
+            if (c->hdr[i] == '\r' && c->hdr[i + 1] == '\n' && c->hdr[i + 2] == '\r' && c->hdr[i + 3] == '\n') { body = i + 4; break; }
     }
-    if (body >= 0) {
-        *status = got > 12 ? (hdr[9] - '0') * 100 + (hdr[10] - '0') * 10 + (hdr[11] - '0') : 0;
-        if (*status / 100 == 3) {
-            for (i = 0; i + 10 < body; i++)
-                if (hdr[i] == '\n' && (hdr[i + 1] | 0x20) == 'l' && !memcmp(hdr + i + 2, "ocation: ", 9)) {
-                    int k = 0; i += 11;
-                    while (i < body && hdr[i] != '\r' && k < URL_MAX - 1) next[k++] = (char)hdr[i++];
-                    next[k] = 0; fw_close(fd); return -2;
-                }
-        }
-        got -= body;
-        if (got > size) got = size;
-        memcpy(buf, hdr + body, (size_t)got);
-        while (got < size && (n = br_sslio_read(&t->io, buf + got, (size_t)(size - got))) > 0) got += n;
+    if (body < 0) {
+        diag_printf("[tls] %s: no reply header, engine error %d\n", host, br_ssl_engine_last_error(&c->t.cc.eng));
+        fw_close(c->fd); return -1;
     }
-    i = br_ssl_engine_last_error(&t->cc.eng);
-    fw_close(fd);
-    if (body < 0 || (i != 0 && i != BR_ERR_IO)) { diag_printf("[tls] %s: failed, engine error %d\n", host, i); return -1; }
-    return got;
+    c->status = got > 12 ? (c->hdr[9] - '0') * 100 + (c->hdr[10] - '0') * 10 + (c->hdr[11] - '0') : 0;
+    if (c->status / 100 == 3 && (v = header(c->hdr, body, "location")) != 0) {
+        for (k = 0; v[k] != '\r' && k < URL_MAX - 1; k++) c->url[k] = v[k];
+        c->url[k] = 0; fw_close(c->fd); return 1;
+    }
+    c->length = -1;
+    if ((v = header(c->hdr, body, "content-length")) != 0)
+        for (c->length = 0; *v >= '0' && *v <= '9'; v++) c->length = c->length * 10 + (*v - '0');
+    c->pos = body; c->have = got;
+    return 0;
 }
+
+/* open "https://host/path", following redirects; the reply's status and length are in the result */
+static struct conn *conn_open(const char *url) {
+    struct conn *c = fw_malloc(sizeof *c); int hops, r = -1, k;
+    if (!c) return 0;
+    for (k = 0; url[k] && k < URL_MAX - 1; k++) c->url[k] = url[k];
+    c->url[k] = 0;
+    for (hops = 0; hops < 5 && (r = request(c, (const unsigned char *)url)) == 1; hops++) ;
+    if (r != 0) { fw_free(c); return 0; }
+    return c;
+}
+
+/* next piece of the body: > 0 bytes, or 0 at the end or on an error */
+static int conn_read(struct conn *c, unsigned char *buf, int n) {
+    int r;
+    if (c->pos < c->have) {
+        r = c->have - c->pos; if (r > n) r = n;
+        memcpy(buf, c->hdr + c->pos, (size_t)r); c->pos += r;
+        return r;
+    }
+    r = br_sslio_read(&c->t.io, buf, (size_t)n);
+    return r > 0 ? r : 0;
+}
+
+static void conn_close(struct conn *c) { fw_close(c->fd); fw_free(c); }
 
 /* https_get("https://host/path", buf, size, &status): body into buf, length returned; follows redirects */
 int https_get(const char *url, unsigned char *buf, int size, int *status) {
-    struct tls *t; char *u, host[128]; int hops, n = -1, st = 0, k;
-    t = fw_malloc(sizeof *t + URL_MAX + URL_MAX + 256 + HDR_MAX);   /* context, current address, request text, reply header */
-    if (!t) return -1;
-    u = (char *)(t + 1);
-    for (k = 0; url[k] && k < URL_MAX - 1; k++) u[k] = url[k];
-    u[k] = 0;
-    for (hops = 0; hops < 5; hops++) {
-        const char *p = u;
-        if (memcmp(p, "https://", 8)) { n = -1; break; }
-        p += 8;
-        for (k = 0; *p && *p != '/' && k < 127; k++) host[k] = *p++;
-        host[k] = 0;
-        n = once(t, host, *p ? p : "/", buf, size, &st, u);
-        if (n != -2) break;
-        n = -1;
-    }
+    struct conn *c = conn_open(url); int got = 0, n, st = 0;
+    if (c) {
+        st = c->status;
+        while (got < size && (n = conn_read(c, buf + got, size - got)) > 0) got += n;
+        conn_close(c);
+    } else got = -1;
     if (status) *status = st;
-    fw_free(t);
-    diag_printf("[tls] status %d, %d bytes\n", st, n);
-    return n;
+    diag_printf("[tls] status %d, %d bytes\n", st, got);
+    return got;
 }
 
 #ifndef TLS_HOSTTEST
@@ -172,13 +195,42 @@ char *upd_check(const char *url, int *len) {
     return body;
 }
 
-/* 0 = not an https address; 1 = image in the page's buffer; 2 = failed */
-int upd_download(const char *url) {
-    int n, st = 0;
-    if (!is_https(url)) return 0;
-    n = https_get(url, UPD_BUFFER, 0x1000000, &st);
-    if (st == 200 && n > 0) { UPD_RECEIVED = n; UPD_SIZE = n; return 1; }
-    UPD_STATE = 2; fw_popup_close(0x5a, 0xaa); UPD_WAITING = 0;      /* back to the list instead of retrying for ever */
-    return 2;
+/* The page timer does the download itself, one piece per tick (about 300 ms). Blocking it for the whole
+   image crashed the box (FORMAT.md section 79), so only the two calls it makes are replaced:
+   the opener (connect, request, header) and the reader (next piece). */
+extern int fw_upd_opener(const char *url, int *size, int retries);
+extern int fw_upd_reader(unsigned char *chunk, int max);
+static struct conn *upd_conn STATE = 0;
+static int upd_left STATE = 0;
+#define UPD_PIECE 0x10000                  /* at most this much per tick */
+
+static void upd_fail(void) {               /* back to the list instead of retrying for ever */
+    if (upd_conn) { conn_close(upd_conn); upd_conn = 0; }
+    UPD_STATE = 2; fw_popup_close(0x5a, 0xaa); UPD_WAITING = 0;
+    diag_printf("[tls] update download failed\n");
+}
+
+int upd_open(const char *url, int *size, int retries) {
+    if (upd_conn) { conn_close(upd_conn); upd_conn = 0; }
+    if (!is_https(url)) return fw_upd_opener(url, size, retries);
+    upd_conn = conn_open(url);
+    if (!upd_conn || upd_conn->status != 200 || upd_conn->length <= 0 || upd_conn->length > 0x1000000) {
+        upd_fail(); return -1;
+    }
+    upd_left = upd_conn->length; *size = upd_left;
+    diag_printf("[tls] update image: %d bytes\n", upd_left);
+    return 0;
+}
+
+int upd_read(unsigned char *chunk, int max) {
+    int want, got = 0, n;
+    if (!upd_conn) return fw_upd_reader(chunk, max);
+    want = upd_left < UPD_PIECE ? upd_left : UPD_PIECE;
+    if (want > max) want = max;
+    while (got < want && (n = conn_read(upd_conn, chunk + got, want - got)) > 0) got += n;
+    upd_left -= got;
+    if (upd_left == 0) { conn_close(upd_conn); upd_conn = 0; }
+    else if (got == 0) upd_fail();
+    return got;
 }
 #endif

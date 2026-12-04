@@ -3,6 +3,7 @@ fw_malloc = 0x80387240; fw_free = 0x803871f8; diag_printf = 0x803861ac;
 fw_socket = 0x80399634; fw_connect = 0x80399258; fw_write = 0x80397880; fw_read = 0x803978ac; fw_close = 0x80397aec;
 fw_gethostbyname = 0x803c6e98;
 fw_http_get = 0x88234134; fw_popup_close = 0x87ff85ec;
+fw_upd_opener = 0x88217014; fw_upd_reader = 0x88216e8c;
 ENTRY(tls_entry)
 SECTIONS {
   . = 0x881CA498;

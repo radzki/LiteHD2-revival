@@ -264,7 +264,8 @@ def patch_devloader(m9: bytearray, path: str):
 # The update page's two fetches go through the HTTPS client (FORMAT.md sections 73-74); both fall back to
 # the firmware's own plain-HTTP code when the address is not https.
 TLS_CALLS = [(0x88287810, 0x0E08D04D, 8, "update check -> HTTPS client"),
-             (0x88286D3C, 0x0E085C05, 16, "update download -> HTTPS client")]
+             (0x88286D3C, 0x0E085C05, 16, "update download, opener -> HTTPS client"),
+             (0x88286BBC, 0x0E085BA3, 24, "update download, reader -> HTTPS client")]
 TLS_SOURCE_OFF, TLS_SOURCE_ROOM = 32, 200
 
 
@@ -282,7 +283,7 @@ def patch_tls(m9: bytearray, path: str, update_url: str = None):
         sys.exit("HTTPS client: its place is not free (needs --free-kartina)")
     m9[off:off + len(blob)] = blob
     done = ["0x%08x  HTTPS client, %d bytes" % (KARTINA_BASE, len(blob))]
-    for k in (8, 16):
+    for k in (8, 16, 24):
         if struct.unpack_from("<I", blob, k)[0] >> 26 != 2:
             sys.exit("HTTPS client: jump table entry +%d is missing (old tls.bin?)" % k)
     done += patch_words(m9, M9_BASE, [(a, old, 0x0C000000 | (((KARTINA_BASE + k) & 0x0FFFFFFF) >> 2), what)

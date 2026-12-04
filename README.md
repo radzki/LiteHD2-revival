@@ -7,7 +7,7 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 *English summary at the end.*
 
-> **Estado: experimental.** A versão 3.00 está em
+> **Estado: experimental.** A versão 3.0.0 está em
 > [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
 > testada em um único aparelho, que já tinha versões anteriores deste
 > projeto. **A instalação a partir do firmware original ainda não foi
@@ -156,6 +156,6 @@ the box works as an IPTV client for your own Xtream Codes subscription: live
 TV, films and series, provider settings typed on the box or imported from a
 thumb drive, no intermediate server and no SIM card. No channels or accounts
 are provided. Updates are fetched from this repository's releases over HTTPS by a small
-BearSSL client added to the firmware. Experimental: version 3.00 has been
+BearSSL client added to the firmware. Experimental: version 3.0.0 has been
 tested on one box only, and a fresh install from stock firmware has not been
 rehearsed end to end yet. Use at your own risk.
