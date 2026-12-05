@@ -10,7 +10,8 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 > **Estado: experimental.** A versão 3.0.0 está em
 > [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
 > testada em um único aparelho, que já tinha versões anteriores deste
-> projeto. **A instalação a partir do firmware original ainda não foi
+> projeto; a atualização pelo menu (a partir do GitHub) foi feita nele do
+> começo ao fim. **A instalação a partir do firmware original ainda não foi
 > ensaiada do começo ao fim.** Leia a seção "Instalação" antes de gravar.
 
 ![Menu principal](docs/menu.jpg)
@@ -55,8 +56,9 @@ outro `rom.bin` regrava o aparelho. A instalação apaga as configurações e a
 lista de canais de satélite do aparelho.
 
 Depois de instalado, as próximas versões aparecem em Utilitários >
-Atualização por Rede. Durante o download a tela fica parada por cerca de um
-minuto; isso é esperado.
+Atualização por Rede. O download leva cerca de um minuto e meio, a gravação
+mais um minuto e meio, e o aparelho reinicia sozinho. Servidor, usuário e
+senha são mantidos.
 
 ## Configurando o IPTV no aparelho
 
