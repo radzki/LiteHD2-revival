@@ -9,10 +9,9 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 > **Estado: experimental.** A versão 3.0.2 está em
 > [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
-> testada em um único aparelho, que já tinha versões anteriores deste
-> projeto; a atualização pelo menu (a partir do GitHub) foi feita nele do
-> começo ao fim. **A instalação a partir do firmware original ainda não foi
-> ensaiada do começo ao fim.** Leia a seção "Instalação" antes de gravar.
+> testada em um único aparelho, incluindo a instalação por pendrive a partir
+> do firmware original e a atualização pelo menu. Leia a seção "Instalação"
+> antes de gravar.
 
 ![Menu principal](docs/menu.jpg)
 
@@ -44,10 +43,16 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 2. Em um pendrive FAT32, crie a pasta `recovery` e copie o arquivo para
    `recovery/rom.bin`.
 3. Com o aparelho desligado da tomada, conecte o pendrive e ligue. O
-   carregador do aparelho mostra o progresso na tela e termina com
-   "Upgrade Success, Please Reset System".
-4. **Retire o pendrive antes de religar**, senão o aparelho grava de novo a
-   cada vez que liga.
+   carregador do aparelho mostra uma porcentagem na tela e termina, depois
+   de uns cinco minutos, com "Upgrade Success, Please Reset System".
+   **Se a tela ficar sem imagem e nada acontecer em meio minuto**, desligue
+   da tomada, espere uns três segundos e ligue de novo; repita até a
+   porcentagem aparecer. O carregador original às vezes trava ao ligar, e
+   isso é mais comum depois de o aparelho ficar um tempo desligado.
+4. Desligue da tomada e **retire o pendrive antes de religar**, senão o
+   aparelho grava de novo a cada vez que liga. Ao religar ele abre o menu
+   principal deste projeto (se ficar sem imagem, vale a mesma dica do
+   passo 3).
 5. Configure a rede e, em Ajuste de Sistema > Configuração de Ethernet >
    IPTV, digite servidor, usuário e senha (ou use o `iptv.txt`).
 
@@ -163,5 +168,5 @@ thumb drive, no intermediate server and no SIM card. No channels or accounts
 are provided. Updates are fetched from this repository's releases over HTTPS by a small
 BearSSL client added to the firmware. The box checks for a newer release by itself and says so on the main menu;
 nothing is installed without confirmation. Experimental: version 3.0.2 has been
-tested on one box only, and a fresh install from stock firmware has not been
-rehearsed end to end yet. Use at your own risk.
+tested on one box only, including a thumb-drive install from stock firmware
+and the menu update. Use at your own risk.
