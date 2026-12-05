@@ -7,7 +7,7 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 *English summary at the end.*
 
-> **Estado: experimental.** A versão 3.0.1 está em
+> **Estado: experimental.** A versão 3.0.2 está em
 > [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
 > testada em um único aparelho, que já tinha versões anteriores deste
 > projeto; a atualização pelo menu (a partir do GitHub) foi feita nele do
@@ -59,10 +59,9 @@ lista de canais de satélite do aparelho.
 
 Depois de instalado, as próximas versões aparecem em Utilitários >
 Atualização por Rede. O download leva cerca de um minuto e meio, a gravação
-mais um minuto e meio, e o aparelho reinicia sozinho. **Problema conhecido:**
-em algumas atualizações o servidor, o usuário e a senha do IPTV são apagados
-e precisam ser digitados de novo (ou importados pelo `iptv.txt`). A causa
-ainda está sendo investigada.
+mais um minuto e meio, e o aparelho reinicia sozinho. Servidor, usuário e
+senha são mantidos (até a 3.0.1 eles podiam ser apagados ao reiniciar; isso
+foi corrigido na 3.0.2).
 
 ## Configurando o IPTV no aparelho
 
@@ -139,7 +138,7 @@ cd inbox && INBOX_DEFS=-DXT_RELEASE INBOX_OUT=xt_release ./build.sh xt 8824e918
 # imagem
 python3 tools/patch_fw.py dump.bin saida.bin --host 127.0.0.1 \
     --update-url https://github.com/radzki/LiteHD2-revival/releases/latest/download/fw.json \
-    --quiet --menu --keep-settings --blank-user-data --autolive --trim-settings \
+    --quiet --menu --keep-settings --settings-guard --blank-user-data --autolive --trim-settings \
     --translator inbox/build/xt_release.bin --iptv-settings \
     --free-kartina --tls inbox/build/tls.bin --version N.NN
 python3 tools/lth.py usb saida.bin rom.bin
@@ -163,6 +162,6 @@ TV, films and series, provider settings typed on the box or imported from a
 thumb drive, no intermediate server and no SIM card. No channels or accounts
 are provided. Updates are fetched from this repository's releases over HTTPS by a small
 BearSSL client added to the firmware. The box checks for a newer release by itself and says so on the main menu;
-nothing is installed without confirmation. Experimental: version 3.0.1 has been
+nothing is installed without confirmation. Experimental: version 3.0.2 has been
 tested on one box only, and a fresh install from stock firmware has not been
 rehearsed end to end yet. Use at your own risk.

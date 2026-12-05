@@ -3,7 +3,7 @@
 LITE_HD2_1.80) use your own server, and remove the SIM-card requirement.
 
   patch_fw.py <flash image in> <flash image out> --host iptv.example.com[:port]
-              [--quiet] [--menu] [--keep-settings] [--autolive]
+              [--quiet] [--menu] [--keep-settings] [--settings-guard] [--autolive]
               [--version N.NN] [--trim-settings] [--translator FILE]
               [--devloader FILE] [--iptv-settings]
 
@@ -35,6 +35,7 @@ LITE_HD2_1.80) use your own server, and remove the SIM-card requirement.
   --version N.NN  replace the "1.80" of the firmware's version text
            (LITE_HD2_1.80), same length, e.g. 2.01. It is what the box shows
            as "STB version"; nothing compares it.
+  --settings-guard  a settings checksum mismatch at start-up no longer resets every setting
   --keep-settings  set the main header's "keep database and settings" flag
            (+0x57): once this image is in flash, later updates done from the
            box's own menu copy the user database and settings instead of
@@ -364,6 +365,15 @@ def patch_format_label(m9: bytearray):
     return patch_words(m9, M9_BASE, [(FORMAT_LABEL_PTR, FORMAT_LABEL_OLD, FORMAT_LABEL_ADDR, "IPTV page: %r" % FORMAT_LABEL)])
 
 
+# FORMAT.md section 85. At start-up the firmware throws away ALL settings (and writes the defaults to flash)
+# when the checksum kept with them does not match. It makes that checksum wrong by itself: saving one group
+# of settings rewrites the checksum from RAM, including changes in another group that were never saved; a
+# restart before that group is saved then wipes everything (provider, Wi-Fi, picture). With this word the
+# test only reports "never written" (stored value 0), so a mismatching store is loaded as it is; the next
+# save writes a correct checksum again.
+SETTINGS_GUARD = [(0x88272374, 0x0062200A, 0x00602021, "settings: a checksum mismatch no longer resets everything")]
+
+
 def patch_iptv_settings(m9: bytearray):
     return patch_words(m9, M9_BASE, IPTV_SETTINGS) + patch_labels(m9, IPTV_LABELS)
 
@@ -453,6 +463,7 @@ def main():
     ap.add_argument("--free-kartina", action="store_true",
                     help="remove the dead Kartina TV app and turn its 90 KiB of code into free room (m9)")
     ap.add_argument("--keep-settings", action="store_true", help="later menu updates keep DB and settings")
+    ap.add_argument("--settings-guard", action="store_true", help="do not reset all settings on a checksum mismatch")
     a = ap.parse_args()
     if a.version and not re.fullmatch(r"[0-9]\.[0-9][0-9]", a.version):
         sys.exit("--version must look like 2.01 (one digit, a dot, two digits)")
@@ -472,6 +483,7 @@ def main():
                         + patch_words(m9, M9_BASE, layout) if a.menu else [])
                      + (patch_words(m9, M9_BASE, AUTOLIVE) if a.autolive else [])
                      + (patch_words(m9, M9_BASE, TRIM) if a.trim_settings else [])
+                     + (patch_words(m9, M9_BASE, SETTINGS_GUARD) if a.settings_guard else [])
                      + (patch_translator(m9, a.translator) if a.translator else [])
                      + (patch_iptv_settings(m9) if a.iptv_settings else [])
                      + (patch_centre_text(m9) if a.menu else [])
