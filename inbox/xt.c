@@ -76,8 +76,19 @@ int season_fetch(const char *url, char *buf, int size, int retries) { return sea
 int season_popup_c(void) { season_list(); return open_season_popup(); }
 int season_fetch_c(const char *url, char *buf, int size, int retries) { (void)url; (void)retries; return season_reply(buf, size); }
 
+/* The HTTPS client (inbox/tls.c, entry +232) starts its own check for a newer version; it does so once.
+   Images built without the client have `break` words there, hence the look at the instruction. */
+#define TLS_WATCH 0x881CA580
+static __attribute__((noinline)) void start_update_watch(void)
+{
+#ifndef XT_HOST_DEV
+    if ((*(volatile unsigned *)TLS_WATCH >> 26) == 2) ((void (*)(void))TLS_WATCH)();
+#endif
+}
+
 __attribute__((noinline)) char *answer(const char *url, int *len)
 {
+    start_update_watch();
     load_settings();
     if (!cfg.server[0]) {                             /* nothing configured: ask nobody */
         if (fw_strstr(url, "/api/") || !fw_strncmp(url, "http/", 5)) return fail(len);

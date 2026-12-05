@@ -283,7 +283,7 @@ def patch_tls(m9: bytearray, path: str, update_url: str = None):
         sys.exit("HTTPS client: its place is not free (needs --free-kartina)")
     m9[off:off + len(blob)] = blob
     done = ["0x%08x  HTTPS client, %d bytes" % (KARTINA_BASE, len(blob))]
-    for k in (8, 16, 24):
+    for k in (8, 16, 24, 232):
         if struct.unpack_from("<I", blob, k)[0] >> 26 != 2:
             sys.exit("HTTPS client: jump table entry +%d is missing (old tls.bin?)" % k)
     done += patch_words(m9, M9_BASE, [(a, old, 0x0C000000 | (((KARTINA_BASE + k) & 0x0FFFFFFF) >> 2), what)

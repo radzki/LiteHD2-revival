@@ -8,6 +8,7 @@
  *     +24  update download, reader: replaces the `jal` at 0x88286bbc
  *     +32  200 bytes: address of the update description (fw.json), written by tools/patch_fw.py;
  *          empty = the page keeps using its plain-HTTP address
+ *     +232 void upd_watch_start(void): starts the background check for a newer version (once)
  * The server certificate is NOT validated (see tls_profile.h). */
 #include <stddef.h>
 #include <stdint.h>
@@ -20,6 +21,7 @@ __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         " j upd_open\n nop\n"
         " j upd_read\n nop\n"
         ".globl upd_source\nupd_source: .space 200\n"
+        " j upd_watch_start\n nop\n"
         ".set reorder\n.text\n");
 extern const char upd_source[200];
 #endif
@@ -29,6 +31,7 @@ extern void *fw_malloc(unsigned);
 extern void fw_free(void *);
 extern int fw_socket(int, int, int), fw_connect(int, const void *, int), fw_write(int, const void *, int),
            fw_read(int, void *, int), fw_close(int);
+extern int fw_setsockopt(int, int, int, const void *, int);
 extern int diag_printf(const char *, ...);
 struct hostent { char *h_name; char **h_aliases; int h_addrtype; int h_length; char **h_addr_list; };
 extern struct hostent *fw_gethostbyname(const char *);
@@ -54,6 +57,7 @@ extern unsigned count(void);
 static unsigned count(void) { unsigned v; __asm__ volatile("mfc0 %0, $9" : "=r"(v)); return v; }      /* CP0 Count: the only clock-like source at hand */
 #endif
 
+#define IO_TIMEOUT 20                          /* seconds without data before a read or write gives up */
 static int dial(const char *host) {
     unsigned char sa[0x20]; struct hostent *h = fw_gethostbyname(host); int fd;
     if (!h || !h->h_addr_list || !h->h_addr_list[0]) return -1;
@@ -63,6 +67,9 @@ static int dial(const char *host) {
     fd = fw_socket(2, 1, 6);
     diag_printf("[tls] %s = %d.%d.%d.%d, socket %d\n", host, sa[4], sa[5], sa[6], sa[7], fd);
     if (fd < 0) return -1;
+    {   int tv[2] = { IO_TIMEOUT, 0 };                                      /* a silent server must not hang the caller */
+        fw_setsockopt(fd, 0xffff, 0x1006, tv, sizeof tv);                   /* SOL_SOCKET, SO_RCVTIMEO */
+        fw_setsockopt(fd, 0xffff, 0x1005, tv, sizeof tv); }                 /* SO_SNDTIMEO */
     if (fw_connect(fd, sa, sizeof sa) < 0) { fw_close(fd); return -1; }
     return fd;
 }
@@ -181,12 +188,16 @@ extern void fw_popup_close(int id, int how);
 
 static int is_https(const char *u) { return !memcmp(u, "https://", 8); }
 
+extern int fw_sleep(unsigned ms);
+static volatile int watch_busy STATE = 0;      /* the background check is on the network */
+
 /* the page's version check: same contract as the firmware's http_get (malloc'd text, length through len) */
 char *upd_check(const char *url, int *len) {
     const char *src = upd_source[0] ? upd_source : url;
     char *body; int n, st = 0;
     if (!is_https(src)) return fw_http_get(url, len);
     *len = 0;
+    for (n = 0; watch_busy && n < 100; n++) fw_sleep(100);
     body = fw_malloc(8192);
     if (!body) return 0;
     n = https_get(src, (unsigned char *)body, 8191, &st);
@@ -232,5 +243,72 @@ int upd_read(unsigned char *chunk, int max) {
     if (upd_left == 0) { conn_close(upd_conn); upd_conn = 0; }
     else if (got == 0) upd_fail();
     return got;
+}
+
+/* ---- notice of a newer version (tools/FORMAT.md section 83) ----
+   A thread of its own asks for the update description now and then and compares the version in it with
+   the box's. When the published one is newer, the text in the centre frame of the main menu is replaced.
+   Nothing is downloaded or installed here. */
+extern int fw_task_create(const char *name, void (*entry)(void *), void *arg, unsigned prio, unsigned stack,
+                          int run, void **handle);
+#define OWN_VERSION  ((const char *)0x83C6C894 + 9)            /* "LITE_HD2_N.NN": the N.NN */
+#define CENTRE_TEXT  (*(const unsigned short *volatile *)0x8699B9C4)   /* string 0x594 of the Portuguese table */
+#define WATCH_FIRST  30                        /* seconds after start */
+#define WATCH_RETRY  (10 * 60)                 /* after a failed check */
+#define WATCH_AGAIN  (6 * 60 * 60)             /* after a good one */
+static unsigned short notice[40] STATE = { 0 };
+static void *watch_task STATE = 0;
+static int watch_started STATE = 0;
+
+static int digit(int c) { return c >= '0' && c <= '9'; }
+
+/* the N.NN that ends the first "version" value of the description; 0 when there is none */
+static const char *published(const char *t) {
+    const char *e;
+    for (; *t; t++) if (!memcmp(t, "\"version\"", 9)) break;
+    if (!*t) return 0;
+    for (t += 9; *t && *t != '"'; t++) ;
+    if (!*t) return 0;
+    for (e = ++t; *e && *e != '"'; e++) ;
+    if (!*e || e - t < 4) return 0;
+    e -= 4;
+    return digit(e[0]) && e[1] == '.' && digit(e[2]) && digit(e[3]) ? e : 0;
+}
+
+static void show_notice(const char *v) {
+    static const unsigned short a[] = { 'N','o','v','a',' ','v','e','r','s',0xe3,'o',' ', 0 },
+                                b[] = { ' ','e','m',' ','U','t','i','l','i','t',0xe1,'r','i','o','s', 0 };
+    unsigned short *o = notice; const unsigned short *p; int i;
+    for (p = a; *p; p++) *o++ = *p;
+    for (i = 0; i < 4; i++) *o++ = (unsigned char)v[i];
+    for (p = b; *p; p++) *o++ = *p;
+    *o = 0;
+    CENTRE_TEXT = notice;
+}
+
+static void watch(void *arg) {
+    int wait = WATCH_FIRST, n, st; char *body; const char *v;
+    (void)arg;
+    for (;;) {
+        for (; wait > 0; wait -= 10) fw_sleep(10000);
+        wait = WATCH_RETRY;
+        body = fw_malloc(8192);
+        if (!body) continue;
+        st = 0; watch_busy = 1;
+        n = https_get(upd_source, (unsigned char *)body, 8191, &st);
+        watch_busy = 0;
+        if (st == 200 && n > 0) {
+            body[n] = 0; wait = WATCH_AGAIN;
+            v = published(body);
+            if (v && memcmp(v, OWN_VERSION, 4) > 0) { show_notice(v); diag_printf("[tls] newer version published: %c%c%c%c\n", v[0], v[1], v[2], v[3]); }
+        }
+        fw_free(body);
+    }
+}
+
+void upd_watch_start(void) {
+    if (watch_started || !is_https(upd_source)) return;
+    watch_started = 1;
+    fw_task_create("UpdWatch", watch, 0, 0x14, 0x10000, 1, &watch_task);
 }
 #endif
