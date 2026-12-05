@@ -9,6 +9,8 @@
  *     +32  200 bytes: address of the update description (fw.json), written by tools/patch_fw.py;
  *          empty = the page keeps using its plain-HTTP address
  *     +232 void upd_watch_start(void): starts the background check for a newer version (once)
+ *     +240 int web_hook(conn): request callback of the box's web server (tools/patch_fw.py points the
+ *          server at it); answers "/" with the phone remote page, everything else goes to the firmware
  * The server certificate is NOT validated (see tls_profile.h). */
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +24,7 @@ __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         " j upd_read\n nop\n"
         ".globl upd_source\nupd_source: .space 200\n"
         " j upd_watch_start\n nop\n"
+        " j web_hook\n nop\n"
         ".set reorder\n.text\n");
 extern const char upd_source[200];
 #endif
@@ -286,6 +289,53 @@ static void show_notice(const char *v) {
     CENTRE_TEXT = notice;
 }
 
+/* ---- phone remote page (tools/FORMAT.md section 87) ----
+ * The firmware's web server (Mongoose, port 80) only has pages when a thumb drive with a WebRemote folder
+ * is plugged in. web_hook() is installed as its request callback and answers "/" itself: with the copy of
+ * web/remote.html built into this file (gzip), or with a newer copy the watch thread fetched from the same
+ * release as fw.json. The callback runs on the server's three worker threads (16 KiB stacks) at once: it
+ * only reads `page`, which the watch thread replaces with one pointer store and never frees. */
+struct page { int len, gz; const unsigned char *data; };
+#include "build/page.h"                        /* static const unsigned char page_gz[] */
+static const struct page built_in = { sizeof page_gz, 1, page_gz };
+static const struct page *volatile page STATE = &built_in;
+#define PAGE_MAX 0x10000
+extern int fw_web_handler(void *conn);                         /* the callback this one replaces */
+extern int fw_web_send(void *conn, const void *buf, int len);  /* sends in 8 KiB pieces */
+
+int web_hook(void *conn) {
+    const char *method = ((const char **)conn)[0], *uri = ((const char **)conn)[1];
+    const struct page *p = page;
+    char h[224], *o = h, num[12]; int i = 0, n = p->len;
+    if (!method || !uri || memcmp(method, "GET", 4) || uri[0] != '/' || uri[1]) return fw_web_handler(conn);
+    o = put(o, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-cache\r\n");
+    if (p->gz) o = put(o, "Content-Encoding: gzip\r\n");
+    o = put(o, "Connection: close\r\nContent-Length: ");
+    do num[i++] = (char)('0' + n % 10); while (n /= 10);
+    while (i) *o++ = num[--i];
+    o = put(o, "\r\n\r\n");
+    fw_web_send(conn, h, (int)(o - h));
+    fw_web_send(conn, p->data, p->len);
+    return 1;
+}
+
+/* Fetch remote.html from where fw.json comes from; keep it when it is a page and differs from the one in use. */
+static void refresh_page(void) {
+    char url[232], *e; unsigned char *b; struct page *np; const struct page *cur = page; int n, st = 0;
+    e = put(url, upd_source); *e = 0;
+    if (e - url < 8 || memcmp(e - 7, "fw.json", 7)) return;
+    *put(e - 7, "remote.html") = 0;
+    b = fw_malloc(sizeof *np + PAGE_MAX);
+    if (!b) return;
+    np = (struct page *)b; b += sizeof *np;
+    n = https_get(url, b, PAGE_MAX, &st);
+    if (st != 200 || n < 256 || n >= PAGE_MAX || memcmp(b, "<!doctype html>", 15)
+        || (!cur->gz && cur->len == n && !memcmp(cur->data, b, n))) { fw_free(np); return; }
+    np->len = n; np->gz = 0; np->data = b;
+    page = np;                                 /* the old copy may be on its way to a browser: not freed */
+    diag_printf("[tls] remote page updated, %d bytes\n", n);
+}
+
 static void watch(void *arg) {
     int wait = WATCH_FIRST, n, st; char *body; const char *v;
     (void)arg;
@@ -303,6 +353,7 @@ static void watch(void *arg) {
             if (v && memcmp(v, OWN_VERSION, 4) > 0) { show_notice(v); diag_printf("[tls] newer version published: %c%c%c%c\n", v[0], v[1], v[2], v[3]); }
         }
         fw_free(body);
+        if (st == 200) refresh_page();
     }
 }
 

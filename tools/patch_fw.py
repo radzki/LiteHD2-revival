@@ -268,6 +268,11 @@ TLS_CALLS = [(0x88287810, 0x0E08D04D, 8, "update check -> HTTPS client"),
              (0x88286D3C, 0x0E085C05, 16, "update download, opener -> HTTPS client"),
              (0x88286BBC, 0x0E085BA3, 24, "update download, reader -> HTTPS client")]
 TLS_SOURCE_OFF, TLS_SOURCE_ROOM = 32, 200
+# The web server (module m6) builds its callback table at 0x83be7f24; the request callback becomes the
+# HTTPS client's web_hook (entry +240), which serves the phone remote page (FORMAT.md section 87).
+WEB_HOOK = KARTINA_BASE + 240
+WEB_REMOTE = [(0x83BE7F28, 0x3C0483BF, 0x3C040000 | ((WEB_HOOK + 0x8000) >> 16), "web server: request callback -> remote page hook"),
+              (0x83BE7F30, 0x2484855C, 0x24840000 | (WEB_HOOK & 0xFFFF), "  (2/2)")]
 
 
 def patch_tls(m9: bytearray, path: str, update_url: str = None):
@@ -284,7 +289,7 @@ def patch_tls(m9: bytearray, path: str, update_url: str = None):
         sys.exit("HTTPS client: its place is not free (needs --free-kartina)")
     m9[off:off + len(blob)] = blob
     done = ["0x%08x  HTTPS client, %d bytes" % (KARTINA_BASE, len(blob))]
-    for k in (8, 16, 24, 232):
+    for k in (8, 16, 24, 232, 240):
         if struct.unpack_from("<I", blob, k)[0] >> 26 != 2:
             sys.exit("HTTPS client: jump table entry +%d is missing (old tls.bin?)" % k)
     done += patch_words(m9, M9_BASE, [(a, old, 0x0C000000 | (((KARTINA_BASE + k) & 0x0FFFFFFF) >> 2), what)
@@ -500,11 +505,12 @@ def main():
             print("0x%08x  LITE_HD2_1.80  ->  LITE_HD2_%s" % (VERSION_ADDR, a.version))
         with open(p, "wb") as f:
             f.write(m9)
-        if a.quiet:
+        if a.quiet or a.tls:
             p6 = os.path.join(d, "main_m6.bin")
             with open(p6, "rb") as f:
                 m6 = bytearray(f.read())
-            for line in patch_words(m6, M6_BASE, QUIET):
+            for line in (patch_words(m6, M6_BASE, QUIET) if a.quiet else []) \
+                    + (patch_words(m6, M6_BASE, WEB_REMOTE) if a.tls else []):
                 print(line)
             with open(p6, "wb") as f:
                 f.write(m6)

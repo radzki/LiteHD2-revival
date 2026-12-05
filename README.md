@@ -7,11 +7,11 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 *English summary at the end.*
 
-> **Estado: experimental.** A versão 3.0.2 está em
-> [Releases](https://github.com/radzki/LiteHD2-revival/releases). Ela foi
-> testada em um único aparelho, incluindo a instalação por pendrive a partir
-> do firmware original e a atualização pelo menu. Leia a seção "Instalação"
-> antes de gravar.
+> **Estado: experimental.** A versão 3.0.3 está em
+> [Releases](https://github.com/radzki/LiteHD2-revival/releases). O projeto
+> foi testado em um único aparelho: a atualização pelo menu em todas as
+> versões, e a instalação por pendrive a partir do firmware original na
+> 3.0.2. Leia a seção "Instalação" antes de gravar.
 
 ![Menu principal](docs/menu.jpg)
 
@@ -28,6 +28,7 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 - Atualização pelo menu do aparelho, direto desta página do GitHub (HTTPS)
 - Aviso de versão nova no menu principal (o aparelho verifica ao ligar e a
   cada 6 horas; nada é instalado sem você confirmar)
+- Controle remoto pelo navegador do celular, sem pendrive e sem aplicativo
 
 ## O que você precisa
 
@@ -102,14 +103,32 @@ foi corrigido na 3.0.2).
 
 Se preferir não digitar, use o arquivo `iptv.txt` descrito abaixo.
 
+## Controle remoto pelo celular
+
+Com o aparelho e o celular na mesma rede, abra no navegador do celular o
+endereço IP do aparelho (por exemplo `http://192.168.0.50/`; o endereço
+aparece na lista de aparelhos conectados do seu roteador). A página traz as
+setas, OK, volume, canais, teclas coloridas e um campo para digitar texto, o
+que ajuda bastante na hora de preencher servidor, usuário e senha.
+
+A página já vem dentro do firmware. Quando há internet, o aparelho também
+baixa a versão mais recente dela (`remote.html`) desta página do GitHub, junto
+com a verificação de atualização, e passa a usar essa cópia até ser desligado.
+
+O acesso usa o usuário e a senha do servidor web do aparelho (`root` / `root`
+de fábrica, em Ajuste de Sistema > Configuração de Ethernet > Servidor web).
+Se você trocar, informe os novos em "Type text · login" na própria página.
+Qualquer pessoa na sua rede que saiba esses dados controla o aparelho.
+
 ## Limitações conhecidas
 
 - **Use cabo de rede para filmes e séries.** O driver do adaptador Wi-Fi
   (Realtek 8188EU) do firmware original pode travar ou reiniciar o aparelho
   em reproduções longas. TV ao vivo por Wi-Fi tem funcionado bem.
 - O aparelho só fala HTTP simples (sem HTTPS) com o provedor.
-- A atualização por HTTPS não valida o certificado do servidor: protege
-  contra curiosos na rede, não contra um ataque ativo.
+- A atualização por HTTPS (firmware e página do controle remoto) não valida
+  o certificado do servidor: protege contra curiosos na rede, não contra um
+  ataque ativo.
 - Às vezes o aparelho não inicia ao ser ligado na tomada (para no carregador
   original); desligar e ligar de novo rapidamente resolve.
 - Cada categoria mostra os 500 filmes ou as 300 séries mais recentes.
@@ -137,7 +156,8 @@ os pedidos da interface original para a API do provedor.
 cd inbox && INBOX_DEFS=-DXT_RELEASE INBOX_OUT=xt_release ./build.sh xt 8824e918
 
 # cliente HTTPS (BearSSL em ../third_party/bearssl e um GCC mipsel, por
-# exemplo o da Bootlin, em ../third_party/toolchain; veja build_tls.sh)
+# exemplo o da Bootlin, em ../third_party/toolchain; veja build_tls.sh).
+# A página web/remote.html é embutida aqui.
 ./build_tls.sh && cd ..
 
 # imagem
@@ -167,6 +187,8 @@ TV, films and series, provider settings typed on the box or imported from a
 thumb drive, no intermediate server and no SIM card. No channels or accounts
 are provided. Updates are fetched from this repository's releases over HTTPS by a small
 BearSSL client added to the firmware. The box checks for a newer release by itself and says so on the main menu;
-nothing is installed without confirmation. Experimental: version 3.0.2 has been
-tested on one box only, including a thumb-drive install from stock firmware
-and the menu update. Use at your own risk.
+nothing is installed without confirmation. A phone remote page is served by the box itself
+(open the box's IP address in a browser; no thumb drive, no app); it is built into the firmware and
+refreshed from this repository's releases. Experimental: tested on one box only
+(menu update on every version; thumb-drive install from stock firmware on 3.0.2).
+Use at your own risk.

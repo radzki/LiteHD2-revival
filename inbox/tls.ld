@@ -4,6 +4,7 @@ fw_socket = 0x80399634; fw_connect = 0x80399258; fw_write = 0x80397880; fw_read 
 fw_gethostbyname = 0x803c6e98;
 fw_http_get = 0x88234134; fw_popup_close = 0x87ff85ec;
 fw_setsockopt = 0x80398a7c; fw_task_create = 0x8035d948; fw_sleep = 0x8035d460;
+fw_web_handler = 0x83be855c; fw_web_send = 0x83be7f9c;
 fw_upd_opener = 0x88217014; fw_upd_reader = 0x88216e8c;
 ENTRY(tls_entry)
 SECTIONS {

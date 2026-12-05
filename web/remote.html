@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#14161b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Box remote</title>
+<style>
+  :root {
+    --bg: #14161b; --panel: #1d2027; --key: #2a2e38; --key-hi: #3a404d;
+    --ink: #e9ebf0; --dim: #8b92a1; --accent: #4f8cff; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 16px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  main { max-width: 430px; margin: 0 auto; padding: 10px 12px calc(14px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
+  header { display: flex; align-items: center; gap: 8px; }
+  #status { flex: 1; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.bad { color: var(--bad); }
+  .grid { display: grid; gap: 8px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  .g5 { grid-template-columns: repeat(5, 1fr); }
+  button { appearance: none; border: 0; border-radius: 12px; background: var(--key); color: var(--ink);
+    font: inherit; font-weight: 600; min-height: 46px; padding: 0 4px; cursor: pointer; }
+  button:active, button.down { background: var(--key-hi); transform: scale(.97); }
+  button.small { min-height: 38px; font-size: 13px; font-weight: 500; color: var(--dim); }
+  button.power { background: #7a2630; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 62px); gap: 8px;
+    background: var(--panel); border-radius: 18px; padding: 10px; }
+  .pad button { min-height: 0; font-size: 22px; }
+  .pad .ok { background: var(--accent); color: #fff; font-size: 18px; }
+  .pad .corner { font-size: 13px; font-weight: 500; color: var(--dim); background: transparent; border: 1px solid var(--key); }
+  .side { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .rock { display: grid; grid-template-rows: 1fr auto 1fr; background: var(--panel); border-radius: 14px; padding: 6px; gap: 4px; text-align: center; }
+  .rock span { font-size: 12px; color: var(--dim); }
+  .mid { display: grid; gap: 8px; align-content: center; }
+  .c-red { background: #b3261e; } .c-green { background: #2e7d32; } .c-yellow { background: #c79a00; } .c-blue { background: #1e56b3; }
+  .colors button { min-height: 30px; }
+  details { background: var(--panel); border-radius: 12px; padding: 8px 10px; font-size: 14px; }
+  summary { color: var(--dim); cursor: pointer; }
+  details .row { display: flex; gap: 6px; margin-top: 8px; }
+  input { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--key);
+    border-radius: 8px; padding: 9px; font: inherit; user-select: text; -webkit-user-select: text; }
+  details button { min-height: 38px; padding: 0 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button class="power" data-k="power" style="width:64px" aria-label="Power">⏻</button>
+    <div id="status">Connecting…</div>
+    <button data-k="mute" style="width:64px" aria-label="Mute">🔇</button>
+  </header>
+
+  <div class="grid g4">
+    <button class="small" data-k="menu">Menu</button>
+    <button class="small" data-k="info">Info</button>
+    <button class="small" data-k="epg">Guide</button>
+    <button class="small" data-k="source">Source</button>
+  </div>
+
+  <div class="pad">
+    <button class="corner" data-k="return">Back</button>
+    <button data-k="up" data-repeat aria-label="Up">▲</button>
+    <button class="corner" data-k="exit">Exit</button>
+    <button data-k="left" data-repeat aria-label="Left">◀</button>
+    <button class="ok" data-k="enter">OK</button>
+    <button data-k="right" data-repeat aria-label="Right">▶</button>
+    <button class="corner" data-k="menu">Menu</button>
+    <button data-k="down" data-repeat aria-label="Down">▼</button>
+    <button class="corner" data-k="tv_radio">TV/R</button>
+  </div>
+
+  <div class="side">
+    <div class="rock">
+      <button data-k="volumn_up" data-repeat aria-label="Volume up">＋</button><span>VOL</span>
+      <button data-k="volumn_down" data-repeat aria-label="Volume down">－</button>
+    </div>
+    <div class="mid">
+      <div class="grid g3">
+        <button class="small" data-k="rewind" aria-label="Rewind">⏪</button>
+        <button class="small" data-k="play" aria-label="Play">▶</button>
+        <button class="small" data-k="fast_forward" aria-label="Fast forward">⏩</button>
+        <button class="small" data-k="previous" aria-label="Previous">⏮</button>
+        <button class="small" data-k="pause" aria-label="Pause">⏸</button>
+        <button class="small" data-k="next" aria-label="Next">⏭</button>
+      </div>
+      <button class="small" data-k="stop">⏹ Stop</button>
+    </div>
+    <div class="rock">
+      <button data-k="channel_up" data-repeat aria-label="Channel up">▲</button><span>CH</span>
+      <button data-k="channel_down" data-repeat aria-label="Channel down">▼</button>
+    </div>
+  </div>
+
+  <div class="grid g4 colors">
+    <button class="c-red" data-k="red" aria-label="Red (categories)"></button>
+    <button class="c-green" data-k="green" aria-label="Green"></button>
+    <button class="c-yellow" data-k="yellow" aria-label="Yellow"></button>
+    <button class="c-blue" data-k="blue" aria-label="Blue"></button>
+  </div>
+
+  <div class="grid g3">
+    <button data-k="one">1</button><button data-k="two">2</button><button data-k="three">3</button>
+    <button data-k="four">4</button><button data-k="five">5</button><button data-k="six">6</button>
+    <button data-k="seven">7</button><button data-k="eight">8</button><button data-k="nine">9</button>
+    <button class="small" data-k="subtitle">Subs</button><button data-k="zero">0</button><button class="small" data-k="text">Text</button>
+  </div>
+
+  <details>
+    <summary>Type text · login</summary>
+    <div class="row">
+      <input id="txt" placeholder="Text to send to the box" autocomplete="off" autocapitalize="off">
+      <button id="sendtxt">Send</button>
+    </div>
+    <div class="row">
+      <input id="user" placeholder="User" autocomplete="off" autocapitalize="off">
+      <input id="pass" placeholder="Password" autocomplete="off" autocapitalize="off">
+      <button id="relog">Log in</button>
+    </div>
+  </details>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var statusEl = document.getElementById("status");
+  var store = { get: function (k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } },
+                set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+  var user = document.getElementById("user"), pass = document.getElementById("pass");
+  user.value = store.get("boxUser", "root");
+  pass.value = store.get("boxPass", "root");
+
+  function say(text, bad) { statusEl.textContent = text; statusEl.className = bad ? "bad" : ""; }
+
+  function post(path, body) {
+    return fetch(path, { method: "POST", credentials: "same-origin", redirect: "manual",
+                         headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body || "" });
+  }
+
+  // The box answers a good login with a redirect that also sets its cookie.
+  var loggedIn = null;
+  function login() {
+    loggedIn = post("/login", "UserName=" + encodeURIComponent(user.value) + "&Password=" + encodeURIComponent(pass.value))
+      .then(function () { return /qlqhzyhjljcfffyy=[0-9a-f]{32}/.test(document.cookie); })
+      .catch(function () { return false; })
+      .then(function (ok) {
+        say(ok ? "Ready" : "Login refused (check user and password below)", !ok);
+        return ok;
+      });
+    return loggedIn;
+  }
+
+  var queue = Promise.resolve();          // keys go out one at a time, in order
+  function press(key, body) {
+    queue = queue.then(function () { return loggedIn; }).then(function (ok) {
+      if (!ok) return;
+      return post("/api/ir/" + key, body).then(function (r) {
+        // a redirect means the box wants a login again
+        if (r.type === "opaqueredirect" || r.status === 302) return login();
+        say(key.replace("volumn", "volume").replace(/_/g, " "));
+      });
+    }).catch(function () { say("Box not reachable", true); });
+  }
+
+  var held = null;
+  function release() { if (held) { clearTimeout(held.t); clearInterval(held.i); held.b.classList.remove("down"); held = null; } }
+  document.addEventListener("pointerdown", function (ev) {
+    var b = ev.target.closest("button[data-k]");
+    if (!b) return;
+    ev.preventDefault(); release();
+    if (navigator.vibrate) navigator.vibrate(12);
+    var key = b.getAttribute("data-k");
+    press(key);
+    b.classList.add("down");
+    held = { b: b, t: null, i: null };
+    if (b.hasAttribute("data-repeat")) {
+      held.t = setTimeout(function () { held.i = setInterval(function () { press(key); }, 220); }, 450);
+    }
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { document.addEventListener(n, release, true); });
+  document.addEventListener("contextmenu", function (ev) { if (ev.target.closest("button")) ev.preventDefault(); });
+
+  document.getElementById("sendtxt").addEventListener("click", function () {
+    var t = document.getElementById("txt");
+    if (t.value) { press("keyboard/utf8", "string=" + encodeURIComponent(t.value)); t.value = ""; }
+  });
+  document.getElementById("relog").addEventListener("click", function () {
+    store.set("boxUser", user.value); store.set("boxPass", pass.value); login();
+  });
+
+  var KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter",
+               Backspace: "return", Escape: "exit", m: "menu", " ": "pause" };
+  var DIGITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  document.addEventListener("keydown", function (ev) {
+    if (ev.target.tagName === "INPUT") return;
+    var k = KEYS[ev.key] || (/^[0-9]$/.test(ev.key) ? DIGITS[+ev.key] : null);
+    if (k) { ev.preventDefault(); press(k); }
+  });
+
+  login();
+})();
+</script>
+</body>
+</html>
