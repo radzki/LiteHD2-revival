@@ -59,8 +59,10 @@ lista de canais de satélite do aparelho.
 
 Depois de instalado, as próximas versões aparecem em Utilitários >
 Atualização por Rede. O download leva cerca de um minuto e meio, a gravação
-mais um minuto e meio, e o aparelho reinicia sozinho. Servidor, usuário e
-senha são mantidos.
+mais um minuto e meio, e o aparelho reinicia sozinho. **Problema conhecido:**
+em algumas atualizações o servidor, o usuário e a senha do IPTV são apagados
+e precisam ser digitados de novo (ou importados pelo `iptv.txt`). A causa
+ainda está sendo investigada.
 
 ## Configurando o IPTV no aparelho
 
