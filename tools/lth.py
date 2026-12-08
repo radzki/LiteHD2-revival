@@ -104,7 +104,38 @@ def lzma_pack(data):
         out = bytearray(min(ex.map(one, tries), key=len))
     assert out[:5] == bytes.fromhex('5d00008000')
     struct.pack_into('<Q', out, 5, len(data))
+    alt = lzma_pack_7z(data)
+    if alt and len(alt) < len(out) and lzma_unpack(alt) == data:
+        return alt
     return bytes(out)
+
+
+def lzma_pack_7z(data):
+    """The same stream format from 7-Zip's encoder, when the `7z` program is
+    installed (None otherwise). It packs the kernel module about 0.2 %
+    smaller than liblzma, which is what lets a changed module 0 fit its flash
+    slot. The packed stream is cut out of a one-file .7z archive (it sits
+    between the 32-byte start header and the end header) and given the
+    LZMA-alone header the firmware expects."""
+    import shutil, subprocess, tempfile
+    exe = shutil.which('7z') or shutil.which('7za') or shutil.which('7zz')
+    if not exe:
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        src, arc = os.path.join(d, 'm.bin'), os.path.join(d, 'm.7z')
+        with open(src, 'wb') as f:
+            f.write(data)
+        r = subprocess.run([exe, 'a', '-bd', '-y', arc, src, '-mx=9',
+                            '-m0=lzma:d=8m:fb=273:mc=10000:lc=3:lp=0:pb=2:mf=bt4'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode or not os.path.exists(arc):
+            return None
+        with open(arc, 'rb') as f:
+            a = f.read()
+    if a[:6] != b"7z\xbc\xaf\x27\x1c":
+        return None
+    packed = struct.unpack_from('<Q', a, 12)[0]
+    return bytes.fromhex('5d00008000') + struct.pack('<Q', len(data)) + a[32:32 + packed]
 
 
 # ------------------------------------------------------ USB upgrade file CRC

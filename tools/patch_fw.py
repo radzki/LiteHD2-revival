@@ -5,7 +5,7 @@ LITE_HD2_1.80) use your own server, and remove the SIM-card requirement.
   patch_fw.py <flash image in> <flash image out> --host iptv.example.com[:port]
               [--quiet] [--menu] [--keep-settings] [--settings-guard] [--autolive]
               [--version N.NN] [--trim-settings] [--translator FILE]
-              [--devloader FILE] [--iptv-settings]
+              [--devloader FILE] [--iptv-settings] [--tls FILE] [--remote-import]
 
   --quiet  stop the background threads that poll the old service's servers
            (including a remote-commanded UDP sender) and the endless tuner
@@ -46,7 +46,7 @@ main application module (m9), and with --quiet the DVB module (m6), change; ever
 patch checks the original bytes first and refuses an image it does not know.
 Run with `python3 -I`. Details: FORMAT.md sections 16 and 21.
 """
-import argparse, os, re, struct, sys, tempfile
+import argparse, json, os, re, struct, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lth  # noqa: E402
@@ -370,6 +370,50 @@ def patch_format_label(m9: bytearray):
     return patch_words(m9, M9_BASE, [(FORMAT_LABEL_PTR, FORMAT_LABEL_OLD, FORMAT_LABEL_ADDR, "IPTV page: %r" % FORMAT_LABEL)])
 
 
+# FORMAT.md section 88. A second infrared remote (NEC) next to the original one, with its codes taken from
+# the box's settings (imported once from remote.txt on a thumb drive; the code is in inbox/tls.c). The
+# firmware accepts one remote ID and turns the command byte into a key through a 0x6c-byte table. Here:
+#  - a 0x100-byte table near the end of the translator region: the stock table in its first 0x6c bytes,
+#    the rest "no key"; its last byte is where ir_check() puts the second remote's key. The stock table
+#    itself stays (two other places use its address);
+#  - the call that starts the infrared task gets the new table and its length;
+#  - the driver's ID test (m0 0x80345bc4) calls ir_check() (HTTPS client, entry +248) with the ID received:
+#    stock ID -> the command as before; ID from the settings -> its key; anything else -> rejected as before;
+#  - the firmware's own writes to the "Formato" settings field (0x30e) stop after 15 characters, because
+#    the rest of that 256-byte field holds the remote.
+M0_BASE = 0x80010000
+REMOTE_TABLE_ADDR = 0x882561D0               # ends where the centre text starts
+STOCK_TABLE_ADDR, STOCK_TABLE_LEN = 0x83C6D2D0, 0x6C
+IR_CHECK_ENTRY = 248
+
+
+def patch_remote(m9: bytearray, m0: bytearray):
+    k = KARTINA_BASE - M9_BASE + IR_CHECK_ENTRY
+    if struct.unpack_from("<I", m9, k)[0] >> 26 != 2 or struct.unpack_from("<I", m9, k + 4)[0]:
+        sys.exit("remote: the HTTPS client has no ir_check entry at +%d (needs --tls with a current tls.bin)" % IR_CHECK_ENTRY)
+    so = STOCK_TABLE_ADDR - M9_BASE
+    table = bytes(m9[so:so + STOCK_TABLE_LEN]) + b"\xaa" * (0x100 - STOCK_TABLE_LEN)
+    if table[0x0A] != 0x0D or table[0x0D] != 0x12:
+        sys.exit("unknown firmware: stock key table not found at 0x%08x" % STOCK_TABLE_ADDR)
+    off = REMOTE_TABLE_ADDR - M9_BASE
+    if REMOTE_TABLE_ADDR + 0x100 != CENTRE_TEXT_ADDR or any(m9[off:off + 0x100]):
+        sys.exit("remote: no free room at 0x%08x (needs --translator, and a translator that ends before it)" % REMOTE_TABLE_ADDR)
+    m9[off:off + 0x100] = table
+    done = ["0x%08x  key table for two remotes (stock table + one free slot)" % REMOTE_TABLE_ADDR]
+    done += patch_words(m9, M9_BASE, [
+        (0x87FE3C24, 0x3C0583C7, 0x3C050000 | (REMOTE_TABLE_ADDR + 0x8000) >> 16, "infrared task: table address, high half"),
+        (0x87FE3C30, 0x24A5D2D0, 0x24A50000 | (REMOTE_TABLE_ADDR & 0xFFFF), "infrared task: table address, low half"),
+        (0x87FE3C34, 0x2406006C, 0x24060100, "infrared task: table length 0x6c -> 0x100"),
+        (0x88273600, 0x24060100, 0x2406000F, "setting 0x30e (Formato): writes stop after 15 characters"),
+    ])
+    done += patch_words(m0, M0_BASE, [
+        (0x80345BC4, 0x9783E8B8, 0x0C000000 | ((KARTINA_BASE + IR_CHECK_ENTRY) >> 2) & 0x03FFFFFF, "driver ID test: call ir_check"),
+        (0x80345BC8, 0x3063FFFF, 0x00402021, "  with the ID received"),
+        (0x80345BCC, 0x10620019, 0x04410000 | (0x80345C3C - 0x80345BD0) >> 2, "  not negative: hand the key on"),
+    ])
+    return done
+
+
 # FORMAT.md section 85. At start-up the firmware throws away ALL settings (and writes the defaults to flash)
 # when the checksum kept with them does not match. It makes that checksum wrong by itself: saving one group
 # of settings rewrites the checksum from RAM, including changes in another group that were never saved; a
@@ -460,6 +504,7 @@ def main():
     ap.add_argument("--translator", metavar="FILE", help="in-box Xtream translator binary (inbox/build/xt.bin)")
     ap.add_argument("--iptv-settings", action="store_true", help="on-box IPTV settings page (m9)")
     ap.add_argument("--devloader", metavar="FILE", help="developer loader binary (inbox/build/devload.bin); not for release")
+    ap.add_argument("--remote-import", action="store_true", help="accept a second infrared remote whose codes come from remote.txt, kept in the settings (m0, m9; needs --translator and --tls)")
     ap.add_argument("--version", help="version shown by the box, format N.NN (replaces 1.80)")
     ap.add_argument("--blank-user-data", action="store_true",
                     help="for images given to other people: erase the source box's channel database, settings, "
@@ -503,6 +548,14 @@ def main():
                 sys.exit("unknown firmware: version text not found at 0x%08x" % VERSION_ADDR)
             m9[off + 9:off + 13] = a.version.encode()
             print("0x%08x  LITE_HD2_1.80  ->  LITE_HD2_%s" % (VERSION_ADDR, a.version))
+        if a.remote_import:               # after the translator and the HTTPS client
+            p0 = os.path.join(d, "main_m0.bin")
+            with open(p0, "rb") as f:
+                m0 = bytearray(f.read())
+            for line in patch_remote(m9, m0):
+                print(line)
+            with open(p0, "wb") as f:
+                f.write(m0)
         with open(p, "wb") as f:
             f.write(m9)
         if a.quiet or a.tls:

@@ -7,11 +7,11 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 
 *English summary at the end.*
 
-> **Estado: experimental.** A versão 3.0.3 está em
+> **Estado: experimental.** A versão 3.0.6 está em
 > [Releases](https://github.com/radzki/LiteHD2-revival/releases). O projeto
-> foi testado em um único aparelho: a atualização pelo menu em todas as
-> versões, e a instalação por pendrive a partir do firmware original na
-> 3.0.2. Leia a seção "Instalação" antes de gravar.
+> foi testado em um único aparelho: a atualização pelo menu até a 3.0.3, a
+> instalação por pendrive a partir do firmware original na 3.0.2, e a
+> instalação por pendrive na 3.0.6. Leia a seção "Instalação" antes de gravar.
 
 ![Menu principal](docs/menu.jpg)
 
@@ -29,6 +29,12 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
 - Aviso de versão nova no menu principal (o aparelho verifica ao ligar e a
   cada 6 horas; nada é instalado sem você confirmar)
 - Controle remoto pelo navegador do celular, sem pendrive e sem aplicativo
+- Um segundo controle remoto de sua escolha (protocolo NEC), ao lado do
+  original: os códigos vêm de um arquivo `remote.txt` e ficam gravados no
+  aparelho
+- Wi-Fi configurado por um arquivo `wifi.txt`, sem digitar a senha na tela
+- `iptv.txt`, `remote.txt` e `wifi.txt` são lidos do pendrive uma única vez;
+  depois disso o pendrive não é mais necessário
 
 ## O que você precisa
 
@@ -55,7 +61,8 @@ serviço original saiu do ar, e não precisam virar lixo eletrônico.
    principal deste projeto (se ficar sem imagem, vale a mesma dica do
    passo 3).
 5. Configure a rede e, em Ajuste de Sistema > Configuração de Ethernet >
-   IPTV, digite servidor, usuário e senha (ou use o `iptv.txt`).
+   IPTV, digite servidor, usuário e senha. Ou faça tudo por arquivos: veja
+   "Configuração pelo pendrive" mais abaixo.
 
 O carregador de inicialização do aparelho não é alterado por este projeto;
 ele só aceita arquivos feitos para este modelo e recusa os demais antes de
@@ -134,8 +141,50 @@ Qualquer pessoa na sua rede que saiba esses dados controla o aparelho.
 - Cada categoria mostra os 500 filmes ou as 300 séries mais recentes.
 - Títulos aparecem sem acentos.
 - A recepção por satélite foi removida dos menus.
+- O segundo controle remoto precisa ser NEC, e ainda não há como o aparelho
+  "aprender" as teclas sozinho: os códigos têm de ser descobertos por fora
+  (veja `remote.txt`).
+- Uma vez, logo depois de importar o `wifi.txt`, o aparelho travou ao sair
+  da TV ao vivo e precisou ser desligado da tomada. Não se repetiu; pode ter
+  sido o driver do adaptador Wi-Fi.
+- O controle original não pôde ser testado nesta versão (o aparelho de teste
+  não tem mais o dele). O caminho que ele usa no firmware foi exercitado com
+  outro controle e se comportou como no firmware original. Se o seu controle
+  original parar de responder, use o controle pelo celular e, por favor,
+  abra uma issue.
 
-## Arquivo `iptv.txt`
+## Configuração pelo pendrive
+
+Três arquivos de texto, colocados na raiz de um pendrive FAT, configuram o
+aparelho sem digitar nada na tela. Cada um é opcional. O aparelho copia o
+conteúdo para a própria memória, então **o pendrive só precisa ficar
+conectado uma vez**; depois pode ser retirado, e a configuração continua
+valendo ao desligar e ligar.
+
+| Arquivo | O que configura | Quando é lido |
+|---|---|---|
+| `iptv.txt` | servidor, usuário e senha do provedor | ao abrir TV Ao Vivo, Filmes ou Séries |
+| `remote.txt` | um segundo controle remoto | ao apertar uma tecla de qualquer controle |
+| `wifi.txt` | rede Wi-Fi e senha | ao apertar uma tecla de qualquer controle |
+
+Passo a passo, para um aparelho recém-instalado:
+
+1. Copie os arquivos que quiser para a raiz do pendrive (não deixe a pasta
+   `recovery` nele, senão o aparelho grava o firmware de novo ao ligar).
+2. Com o aparelho desligado, conecte o pendrive (e o adaptador Wi-Fi, se for
+   usar `wifi.txt`) e ligue.
+3. Quando o menu principal aparecer, aperte qualquer tecla do controle,
+   inclusive a do controle novo que ainda não funciona. O aparelho procura
+   os arquivos por até meio minuto. O controle novo passa a responder em
+   poucos segundos; o Wi-Fi leva de dez segundos a um minuto para conectar.
+4. Entre em **TV Ao Vivo** uma vez para que o `iptv.txt` seja lido.
+5. Pode retirar o pendrive.
+
+A instalação por pendrive (`recovery/rom.bin`) apaga as configurações do
+aparelho, inclusive estas; basta repetir os passos acima. A atualização pelo
+menu mantém tudo.
+
+### Arquivo `iptv.txt`
 
 ```
 server=http://provedor.exemplo.com:8080
@@ -143,6 +192,87 @@ username=usuario
 password=senha
 ext=m3u8
 ```
+
+### Arquivo `remote.txt`: outro controle remoto
+
+Serve para quem perdeu o controle original ou prefere usar outro. O controle
+original continua funcionando; o segundo é aceito junto com ele.
+
+O controle precisa usar o protocolo **NEC**, o mais comum em controles
+genéricos de receptores, TV boxes e de várias marcas de TV. Controles Sony e
+alguns Samsung usam outros protocolos e não servem.
+
+```
+# linhas que começam com # são comentários
+id=9F
+up=00
+down=01
+left=03
+right=02
+ok=1F
+menu=04
+exit=1C
+return=09
+power=0A
+channel_up=44
+channel_down=43
+```
+
+- Cada tecla recebe o byte de **comando** NEC que o controle envia, em
+  hexadecimal, do jeito que os leitores de infravermelho costumam mostrar.
+- `id` identifica o controle. É o **segundo byte de endereço** do quadro
+  NEC, com a **ordem dos bits espelhada** (o chip do aparelho entrega esse
+  byte na ordem em que os bits chegam). Exemplo: o controle do arquivo de
+  exemplo é lido pelo aparelho como `40 9F`; o `id` é `9F`, que espelhado dá
+  `F9`, o segundo byte de endereço na notação usual (o primeiro, `40`,
+  espelhado dá `02`). Em um controle NEC comum o segundo byte é o inverso do
+  endereço: endereço `00` tem segundo byte `FF`, e `id=FF`.
+- Nomes aceitos: `up` `down` `left` `right` `ok` `return` `exit` `menu`
+  `power` `volume_up` `volume_down` `mute` `channel_up` `channel_down`
+  `info` `epg` `play` `pause` `stop` `rewind` `fast_forward` `previous`
+  `next` `red` `green` `yellow` `blue` `subtitle` `text` `tv_radio` `record`
+  `source` e os dígitos `0` a `9`. Só é preciso listar as teclas que o seu
+  controle tem.
+- Se o controle não tiver teclas de volume, as setas esquerda/direita fazem
+  esse papel durante a TV ao vivo.
+- A tecla `power` do segundo controle também tira o aparelho do modo de
+  espera (ele reinicia ao acordar, como com o controle original).
+- Um arquivo completo de exemplo está em [`exemplos/remote.txt`](exemplos/remote.txt).
+- Para trocar de controle ou corrigir um código, edite o arquivo, conecte o
+  pendrive e aperte uma tecla que ainda não esteja na lista (ou qualquer
+  tecla logo depois de ligar o aparelho).
+
+**Como descobrir os códigos do seu controle.** Qualquer leitor de
+infravermelho que mostre endereço e comando NEC serve: um Arduino com um
+receptor de infravermelho e a biblioteca IRremote, um Flipper Zero, ou um
+celular com receptor de infravermelho. Anote o endereço (para o `id`) e o
+comando de cada tecla. A conta do `id` acima foi conferida com um único
+controle; se o seu não funcionar com o `id` calculado, experimente o
+primeiro byte do endereço espelhado. Quem tiver acesso à porta
+serial do aparelho pode usar `tools/irlearn.py`, que lê os códigos pelo
+próprio receptor do aparelho. Uma tela de aprendizado na página do controle
+pelo celular, que dispensaria tudo isso, ainda não existe.
+
+### Arquivo `wifi.txt`: rede Wi-Fi
+
+```
+ssid=NomeDaSuaRede
+password=SenhaDaSuaRede
+```
+
+- Para uma rede aberta, deixe só a linha `ssid=`.
+- É preciso um adaptador Wi-Fi USB que o firmware original reconheça
+  (Realtek RTL8188EU ou MediaTek MT7601U; só o RTL8188EU foi testado). **Sem
+  adaptador conectado o arquivo é ignorado**, para o aparelho não largar o
+  cabo de rede à toa.
+- O aparelho muda o tipo de conexão para Wi-Fi, guarda a rede e conecta. Nas
+  próximas vezes ele conecta sozinho ao ligar.
+- Redes WPA/WPA2 com senha de 8 a 63 caracteres; nome de rede com até 32.
+- Para voltar ao cabo: Ajuste de Sistema > Configuração de Ethernet > Tipo
+  de link > Cabo de Rede.
+- A senha fica guardada no aparelho sem criptografia (como quando é digitada
+  no menu), e o firmware original a escreve na porta serial de depuração.
+  Apague o `wifi.txt` do pendrive depois de usar.
 
 ## Como é feito
 
@@ -160,14 +290,20 @@ cd inbox && INBOX_DEFS=-DXT_RELEASE INBOX_OUT=xt_release ./build.sh xt 8824e918
 # A página web/remote.html é embutida aqui.
 ./build_tls.sh && cd ..
 
-# imagem
+# imagem (precisa do programa 7z instalado: o módulo do kernel passou a ser
+# alterado e só cabe de volta no lugar dele com o compressor do 7-Zip)
 python3 tools/patch_fw.py dump.bin saida.bin --host 127.0.0.1 \
     --update-url https://github.com/radzki/LiteHD2-revival/releases/latest/download/fw.json \
     --quiet --menu --keep-settings --settings-guard --blank-user-data --autolive --trim-settings \
     --translator inbox/build/xt_release.bin --iptv-settings \
-    --free-kartina --tls inbox/build/tls.bin --version N.NN
+    --free-kartina --tls inbox/build/tls.bin --remote-import --version N.NN
 python3 tools/lth.py usb saida.bin rom.bin
 ```
+
+O segundo controle remoto, o `remote.txt` e o `wifi.txt` estão em
+`inbox/tls.c` (funções `ir_check`, `rc_import` e `wifi_import`).
+`--remote-import` troca três instruções do driver de infravermelho do kernel
+para que o teste de identificação do controle passe por `ir_check`.
 
 ## Aviso
 
@@ -189,6 +325,10 @@ are provided. Updates are fetched from this repository's releases over HTTPS by 
 BearSSL client added to the firmware. The box checks for a newer release by itself and says so on the main menu;
 nothing is installed without confirmation. A phone remote page is served by the box itself
 (open the box's IP address in a browser; no thumb drive, no app); it is built into the firmware and
-refreshed from this repository's releases. Experimental: tested on one box only
-(menu update on every version; thumb-drive install from stock firmware on 3.0.2).
+refreshed from this repository's releases. Since 3.0.6 three optional text files in the
+root of a thumb drive are imported once and kept in the box's own flash: `iptv.txt`
+(provider), `remote.txt` (a second NEC remote next to the original one, including
+stand-by wake) and `wifi.txt` (Wi-Fi network and password). Experimental: tested on one
+box only (menu update up to 3.0.3; thumb-drive install from stock firmware on 3.0.2 and
+on 3.0.6).
 Use at your own risk.

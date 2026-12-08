@@ -11,6 +11,8 @@
  *     +232 void upd_watch_start(void): starts the background check for a newer version (once)
  *     +240 int web_hook(conn): request callback of the box's web server (tools/patch_fw.py points the
  *          server at it); answers "/" with the phone remote page, everything else goes to the firmware
+ *     +248 int ir_check(id): the infrared driver's remote-ID test (tools/patch_fw.py --remote-import);
+ *          accepts a second remote whose codes were imported from remote.txt into the box's settings
  * The server certificate is NOT validated (see tls_profile.h). */
 #include <stddef.h>
 #include <stdint.h>
@@ -25,6 +27,7 @@ __asm__(".section .text.a_entry,\"ax\",@progbits\n.set noreorder\n"
         ".globl upd_source\nupd_source: .space 200\n"
         " j upd_watch_start\n nop\n"
         " j web_hook\n nop\n"
+        " j ir_check\n nop\n"
         ".set reorder\n.text\n");
 extern const char upd_source[200];
 #endif
@@ -355,6 +358,285 @@ static void watch(void *arg) {
         fw_free(body);
         if (st == 200) refresh_page();
     }
+}
+
+/* ---- second infrared remote (tools/FORMAT.md section 88) ----
+ * The firmware accepts one remote ID (NEC) and maps the command byte to a key through a table. With
+ * `patch_fw.py --remote-import` the driver's ID test calls ir_check(): the original remote goes the old way;
+ * a second remote is accepted when its ID and buttons are in the box's settings. They get there from
+ * remote.txt in the root of a thumb drive, which is needed once: pressing any button of a remote the box
+ * does not know makes a small thread look for the file and save it to flash.
+ *
+ *   # remote.txt: values are the NEC command bytes in hex
+ *   id=9F
+ *   up=00
+ *   ok=1F
+ *   ...       names: see rc_names below
+ *
+ * Kept in the unused tail of the 256-byte "Formato" settings field (setting 0x30e, saved with group 0x300;
+ * patch_fw.py makes the firmware's own writes to that field stop after 15 characters):
+ *   'R' 'C' id count, then count pairs {command, key}.
+ * The key table (0x100 bytes, written by patch_fw.py) holds the stock table in its first 0x6c bytes; the
+ * key of the second remote's button is put in its last byte and that index is returned. */
+extern int fw_ir_read(void);                   /* the waiting command (0x100 = none); clears the "waiting" flag */
+extern void *fw_fopen(const char *path, const char *mode);
+extern int fw_fclose(void *);
+extern unsigned fw_fread(void *, unsigned, unsigned, void *);
+extern int fw_sys_save(int mode, unsigned id);
+#define IR_STOCK_ID  (*(volatile unsigned short *)0x80600998)
+#define IR_TABLE     ((volatile unsigned char *)0x882561D0)
+#define RC_STORE     ((volatile unsigned char *)(0x80C4392C + 0x10))
+#define RC_ROOM      0xF0
+#define RC_MAX       ((RC_ROOM - 4) / 2)
+#define KEY_POWER    0x0D
+static volatile int rc_want STATE = 0;
+static int rc_started STATE = 0;
+static int rc_first STATE = 0;
+static void *rc_handle STATE = 0;
+
+static const struct { const char *name; unsigned char key; } rc_names[] = {
+    {"up", 0x0E}, {"down", 0x0F}, {"left", 0x10}, {"right", 0x11}, {"ok", 0x12}, {"return", 0x97}, {"exit", 0x99},
+    {"menu", 0x17}, {"power", KEY_POWER}, {"volume_up", 0x15}, {"volume_down", 0x16}, {"mute", 0x14},
+    {"channel_up", 0x90}, {"channel_down", 0x91}, {"info", 0x98}, {"epg", 0x9B}, {"play", 0x1C}, {"pause", 0x1D},
+    {"stop", 0x1B}, {"rewind", 0x20}, {"fast_forward", 0x1F}, {"previous", 0x22}, {"next", 0x21},
+    {"red", 0x23}, {"green", 0x24}, {"yellow", 0x25}, {"blue", 0x26}, {"subtitle", 0x9C}, {"text", 0x9A},
+    {"tv_radio", 0x94}, {"record", 0xA2}, {"source", 0xA1},
+    {"0", 0}, {"1", 1}, {"2", 2}, {"3", 3}, {"4", 4}, {"5", 5}, {"6", 6}, {"7", 7}, {"8", 8}, {"9", 9},
+};
+
+static int rc_blank(int c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+/* "name = value" at p: the value's position, or 0 when the line names something else */
+static const char *rc_value(const char *p, const char *name) {
+    for (; *name; name++, p++) if (*p != *name) return 0;
+    while (rc_blank(*p)) p++;
+    if (*p != '=') return 0;
+    for (p++; rc_blank(*p); p++) ;
+    return p;
+}
+
+/* one or two hex digits (an "0x" in front is allowed), nothing but blanks after them; -1 otherwise */
+static int rc_hex(const char *p) {
+    int v = 0, n = 0, d;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    for (;; p++, n++) {
+        d = *p >= '0' && *p <= '9' ? *p - '0' : (*p | 0x20) >= 'a' && (*p | 0x20) <= 'f' ? (*p | 0x20) - 'a' + 10 : -1;
+        if (d < 0) break;
+        v = v * 16 + d;
+    }
+    while (rc_blank(*p)) p++;
+    return n >= 1 && n <= 2 && (*p == '\n' || !*p) ? v : -1;
+}
+
+/* text of remote.txt -> the stored form in out[RC_ROOM]; 0 when the file gives no usable remote */
+static int rc_parse(const char *t, unsigned char *out) {
+    int n = 0, id = -1, v; unsigned i; const char *p;
+    memset(out, 0, RC_ROOM);
+    while (*t) {
+        while (rc_blank(*t) || *t == '\n') t++;
+        if ((p = rc_value(t, "id")) != 0) id = rc_hex(p);
+        else for (i = 0; i < sizeof rc_names / sizeof rc_names[0]; i++)
+            if ((p = rc_value(t, rc_names[i].name)) != 0) {
+                if ((v = rc_hex(p)) >= 0 && n < RC_MAX) { out[4 + 2 * n] = (unsigned char)v; out[5 + 2 * n] = rc_names[i].key; n++; }
+                break;
+            }
+        while (*t && *t != '\n') t++;
+    }
+    if (id <= 0 || id > 0xFF || n == 0) return 0;
+    out[0] = 'R'; out[1] = 'C'; out[2] = (unsigned char)id; out[3] = (unsigned char)n;
+    return 1;
+}
+
+/* a text file from the root of the thumb drive, NUL-terminated (caller frees); 0 when there is none */
+static char *stick_file(const char *name) {
+    static const char *const roots[] = { "/udska1/", "/udska0/", "/udskb1/", "/udskb0/" };
+    char path[40], *text; void *fp; unsigned i; int n = 0;
+    text = fw_malloc(4096);
+    if (!text) return 0;
+    for (i = 0; i < sizeof roots / sizeof roots[0] && n <= 0; i++) {
+        *put(put(path, roots[i]), name) = 0;
+        if ((fp = fw_fopen(path, "rb")) != 0) { n = (int)fw_fread(text, 1, 4095, fp); fw_fclose(fp); }
+    }
+    if (n <= 0) { fw_free(text); return 0; }
+    text[n] = 0;
+    return text;
+}
+
+/* 1 = remote.txt was there */
+static int rc_import(void) {
+    unsigned char out[RC_ROOM]; char *text = stick_file("remote.txt");
+    if (!text) return 0;
+    {
+        if (!rc_parse(text, out)) diag_printf("[rc] remote.txt: no id or no buttons\n");
+        else if (out[2] == IR_STOCK_ID) diag_printf("[rc] remote.txt: that is the original remote's id\n");
+        else if (memcmp(out, (const void *)RC_STORE, RC_ROOM)) {
+            memcpy((void *)RC_STORE, out, RC_ROOM);
+            fw_sys_save(2, 0x300);
+            diag_printf("[rc] remote.txt imported: id %02x, %d buttons\n", out[2], out[3]);
+        }
+    }
+    fw_free(text);
+    return 1;
+}
+
+/* ---- wifi.txt (tools/FORMAT.md section 89) ----
+ * ssid=<network name>  and  password=<WPA/WPA2 passphrase> (no password line = open network) in wifi.txt on
+ * the thumb drive: the box is switched to Wi-Fi and joins that network, now and after every start. The
+ * calls are the ones the firmware's own Wi-Fi page makes for "add manually" + "Auto Conectar" + "Link":
+ * the profile goes to the firmware's Wi-Fi store (NVM id 2, written to flash at once), then command 3
+ * is given to its Wi-Fi task. Nothing is done when the stored network already is this one, or while no
+ * Wi-Fi dongle is plugged in (the cable would be dropped for nothing). */
+extern int fw_nvm_read(int id, int off, void *buf, int len);
+extern int fw_sys_set(unsigned id, unsigned value);
+#define CALL(ret, addr, ...) ((ret (*)(__VA_ARGS__))(addr))
+#define NET_TYPE       (*(volatile unsigned char *)0x80C43D9D)   /* setting 0x30a: 0 cable, 1 Wi-Fi */
+#define NET_TYPE_OLD   (*(volatile unsigned char *)0x80602E9C)   /* what command 3 takes as the type before the switch */
+#define NET_TYPE_GUI1  (*(volatile unsigned char *)0x80602F01)
+#define NET_TYPE_GUI2  (*(volatile unsigned char *)0x80602F02)
+#define WIFI_DONGLE    (*(volatile unsigned *)0x80605A54)        /* non-zero: a Wi-Fi dongle was recognised */
+#define NET_CUR_IF     (*(volatile unsigned *)0x80605F04)        /* 1 = eth1 (Wi-Fi) */
+#define NET_ETH1_UP    (*(volatile unsigned *)0x80606BF8)        /* 1 = eth1 has its address */
+#define WIFI_KEY       "MAC_MANUAL_ADD"                           /* how the Wi-Fi page names a network added by hand */
+
+static int str_eq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+
+/* the value of "key=" lines: the rest of the line without blanks at either end */
+static void wifi_field(const char *t, const char *key, char *dst, int size) {
+    const char *p, *e; int n;
+    dst[0] = 0;
+    while (*t) {
+        while (rc_blank(*t) || *t == '\n') t++;
+        if ((p = rc_value(t, key)) != 0) {
+            for (e = p; *e && *e != '\n'; e++) ;
+            while (e > p && rc_blank(e[-1])) e--;
+            n = (int)(e - p); if (n > size - 1) n = size - 1;
+            memcpy(dst, p, (size_t)n); dst[n] = 0;
+        }
+        while (*t && *t != '\n') t++;
+    }
+}
+
+/* 0 = no wifi.txt, 1 = dealt with, -1 = no dongle (yet): worth another try */
+static int wifi_import(void) {
+    char ssid[0x22], psk[0x41], cur[0x41]; unsigned char e[0xE0], arr[0x254], ip[0x11], slot = 0, one = 1;
+    char *text = stick_file("wifi.txt"); int open, i;
+    if (!text) return 0;
+    memset(psk, 0, sizeof psk);
+    wifi_field(text, "ssid", ssid, sizeof ssid);
+    wifi_field(text, "password", psk, sizeof psk);
+    fw_free(text);
+    open = !psk[0];
+    if (!ssid[0] || (!open && strlen(psk) < 8)) { diag_printf("[wifi] wifi.txt: no ssid, or a password under 8 characters\n"); return 1; }
+    /* already the stored network? then leave flash and link alone */
+    memset(cur, 0, sizeof cur); fw_nvm_read(2, 0x37, cur, 0x21);
+    if (str_eq(cur, ssid)) {
+        memset(cur, 0, sizeof cur); fw_nvm_read(2, 0xF4, cur, 0x40); fw_nvm_read(2, 0x1B4, &slot, 1);
+        if (!memcmp(cur, psk, 0x40) && slot == 1 && NET_TYPE == 1) return 1;
+    }
+    if (!WIFI_DONGLE) { diag_printf("[wifi] wifi.txt found but no Wi-Fi dongle\n"); return -1; }
+    diag_printf("[wifi] wifi.txt: joining %s\n", ssid);
+
+    if (NET_TYPE != 1) {                                   /* what the settings page does for "Rede Wifi" */
+        NET_TYPE_OLD = NET_TYPE;
+        fw_sys_set(0x30A, 1); fw_sys_save(2, 0x300);
+        CALL(int, 0x834723C8, void)();                    /* stop the DHCP client */
+        CALL(void, 0x83472D30, int)(1);                   /* stored "active slot" = Wi-Fi */
+        CALL(void, 0x83472D0C, unsigned char *)(&one);    /* the same in RAM */
+        CALL(void, 0x8827F8CC, int)(10);                  /* network set-up for eth1 */
+        NET_TYPE_GUI1 = 1; NET_TYPE_GUI2 = 1;
+    }
+
+    /* the profile, as the Wi-Fi page stores a network added by hand with "Auto Conectar" */
+    memset(e, 0, sizeof e);
+    e[3] = 3; memset(e + 6, 1, 6);
+    memcpy(e + 0x0D, WIFI_KEY, sizeof WIFI_KEY);
+    memcpy(e + 0x1F, ssid, strlen(ssid) + 1); memcpy(e + 0x41, psk, 0x41);
+    e[1] = open ? 0 : 6; e[2] = open ? 1 : 6; e[5] = open ? 0 : 7;
+    CALL(void, 0x88125B24, void *)(arr);                  /* the five remembered networks; entry 0 = auto-connect */
+    memcpy(arr + 0x22, WIFI_KEY, sizeof WIFI_KEY); memcpy(arr + 0x34, psk, 0x41);
+    arr[0x75] = 0; arr[0x76] = 0;
+    if (str_eq((char *)arr + 0x77 + 0x22, WIFI_KEY)) arr[0x77] = arr[0x77 + 0x22] = arr[0x77 + 0x34] = 0;
+    CALL(void, 0x88125B10, void *)(arr); fw_sys_save(2, 0x300);
+    CALL(void, 0x88125AC0, void *)(e);                    /* "added by hand" entry of the list */
+    CALL(void, 0x88125AE8, void *)(e);                    /* last linked: the start-up check compares it with entry 0 */
+    CALL(int, 0x834746BC, int, const char *)(1, ssid);    /* WIFI_IF_SetSSID */
+    CALL(int, 0x83473318, int, int)(1, 0);                /* network type: infrastructure */
+    CALL(int, 0x83472F8C, int, int)(1, open ? 0 : 7);     /* auth: open / WPA2-PSK (the Realtek driver reads the AP's own) */
+    CALL(int, 0x834736D8, int, int)(1, 0);                /* DHCP */
+    CALL(int, 0x88125B60, int, int, int)(1, 0, 0);
+    memset(ip, 0, sizeof ip);
+    CALL(int, 0x83473614, int, void *)(1, ip);
+    CALL(int, 0x88125B60, int, int, const char *)(0, 5, "0.0.0.0");
+    CALL(int, 0x88125B60, int, int, int)(0, 6, 0);
+    CALL(int, 0x83472E18, int, int)(1, open ? 1 : 6);     /* encryption: none / AES */
+    if (open) CALL(int, 0x834731B0, int, const char *)(1, psk);   /* empty WEP key */
+    else      CALL(int, 0x83473048, int, const char *)(1, psk);   /* WPA passphrase */
+
+    CALL(void, 0x83472D0C, unsigned char *)(&one);
+    fw_sleep(1000);
+    CALL(int, 0x80355BCC, int)(3);                        /* Wi-Fi task: switch in and connect */
+    for (i = 0; i < 120; i++) {
+        fw_sleep(500);
+        if (NET_CUR_IF == 1 && NET_ETH1_UP == 1) { diag_printf("[wifi] connected after %d s\n", i / 2); return 1; }
+    }
+    diag_printf("[wifi] no address after 60 s (name or password wrong, or out of range?)\n");
+    return 1;
+}
+
+/* One thread for both files. A pass is asked for by ir_check(); the stick may still be mounting and the
+   dongle still starting, so it looks for up to half a minute. */
+static void rc_task(void *arg) {
+    int tries, a, b;
+    (void)arg;
+    for (;;) {
+        if (rc_want) {
+            for (tries = 0; tries < 10; tries++) {
+                a = rc_import(); b = wifi_import();
+                if (b >= 0 && (a || b)) break;
+                fw_sleep(3000);
+            }
+            fw_sleep(2000); rc_want = 0;
+        }
+        fw_sleep(500);
+    }
+}
+
+static void rc_ask_import(void) {
+    rc_want = 1;
+    if (!rc_started) { rc_started = 1; fw_task_create("StickImp", rc_task, 0, 0x14, 0x8000, 1, &rc_handle); }
+}
+
+/* Stand-by wake. The box really powers down; a small co-processor then watches the infrared pin. Each time
+   stand-by is entered the firmware reloads that co-processor and fills its wake list (six remotes: ID and
+   power button) from a table next to the stock key table. Only its first slot is used; the second gets this
+   remote's ID and its power button as received (bits reversed). Done at every accepted press, which is
+   always before the power key takes effect. (Writing the co-processor's buffer directly, as 3.04/3.05 did,
+   is wiped at stand-by entry.) */
+#define WAKE_SLOT1_ID   (*(volatile unsigned *)0x83C6D350)
+#define WAKE_SLOT1_KEY  (*(volatile unsigned *)0x83C6D35C)
+static void rc_wake(const volatile unsigned char *s, int n) {
+    int i, b, c, r;
+    for (i = 0; i < n; i++) if (s[5 + 2 * i] == KEY_POWER) {
+        for (c = s[4 + 2 * i], r = 0, b = 0; b < 8; b++) r |= ((c >> b) & 1) << (7 - b);
+        WAKE_SLOT1_ID = s[2]; WAKE_SLOT1_KEY = (unsigned)r;
+        return;
+    }
+}
+
+/* id = the ID byte the chip received (0 = nothing waiting). Returns the table index of the key,
+   0x100 for "no key", or a negative number for "not ours" (the driver then leaves the code alone, as before). */
+int ir_check(int id) {
+    const volatile unsigned char *s = RC_STORE; int cmd, i, n;
+    if (id && !rc_first) { rc_first = 1; rc_ask_import(); }      /* first button after the start, any remote */
+    if (id == IR_STOCK_ID) return fw_ir_read();
+    if (!id) return -1;
+    if (s[0] != 'R' || s[1] != 'C' || s[2] != id) { rc_ask_import(); return -1; }
+    cmd = fw_ir_read();
+    n = s[3] > RC_MAX ? RC_MAX : s[3];
+    rc_wake(s, n);
+    for (i = 0; i < n; i++) if (s[4 + 2 * i] == cmd) { IR_TABLE[0xFF] = s[5 + 2 * i]; return 0xFF; }
+    rc_ask_import();                           /* a button the list does not have: the file may have gained it */
+    return 0x100;
 }
 
 void upd_watch_start(void) {
